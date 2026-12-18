@@ -153,12 +153,12 @@ local state = {
 --- `:PolyTest param_num N` (the former `:ParamTestNum` of the Neovim config).
 ---@param num integer|string
 function M.set_param_num(num)
-    num = tonumber(num)
-    if not num then
+    local value = tonumber(num)
+    if not value then
         vim.notify("param_num expects a number, got: " .. tostring(num), vim.log.levels.WARN)
         return
     end
-    state.parametrized_test_num = num
+    state.parametrized_test_num = value
 end
 
 -- Forward declaration: defined below, after the selector resolvers it depends on.

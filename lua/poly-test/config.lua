@@ -70,6 +70,23 @@ M.defaults = {
 
 local options = vim.deepcopy(M.defaults)
 
+--- Merge a user value over a default value: maps merge key by key; a default list (`jvm_args`) or any other value
+--- is replaced by the user value, also by an empty list (also on Neovim versions whose `vim.tbl_deep_extend`
+--- merges lists by index). An empty user table keeps a default map (`keys = {}` keeps the default keys).
+---@param default any
+---@param user any
+---@return any
+local function merge(default, user)
+    if type(default) ~= "table" or type(user) ~= "table" or #default > 0 then
+        return vim.deepcopy(user)
+    end
+    local result = vim.deepcopy(default)
+    for key, value in pairs(user) do
+        result[key] = merge(default[key], value)
+    end
+    return result
+end
+
 --- Warn about option values of a wrong type (the value is still used as given).
 ---@param opts table
 local function validate(opts)
@@ -106,7 +123,7 @@ end
 function M.setup(opts)
     opts = opts or {}
     validate(opts)
-    options = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts)
+    options = merge(M.defaults, opts)
     return options
 end
 
