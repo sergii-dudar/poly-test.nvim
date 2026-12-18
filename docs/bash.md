@@ -27,8 +27,8 @@ an aggregated summary sign at the top of the file.
 
 `bashunit` binary resolution order:
 
-1. `constants.bash.bashunit_bin` (manual override in `lua/utils/constants.lua`,
-   default `/home/serhii/.local/bin/bashunit`) — if executable.
+1. The option `languages.bash.bashunit_bin` of `setup()` (manual override, not set by default) — if
+   executable.
 2. `<project_root>/lib/bashunit` or `<project_root>/bashunit`.
 3. `bashunit` on `$PATH` (resolved to absolute via `exepath`).
 
@@ -51,41 +51,35 @@ humanized title as the test id.
 
 ## How it works
 
-1. **Run** — `lua/modules/bash/bashunit-test/init.lua` builds a `bashunit`
-   command tailored to the selected `task.test_type` and always appends
-   `--log-junit <cache>/test-report/bash/<safe-project-path>/junit.xml`.
+1. **Run** — `lua/poly-test/lang/bash/bashunit.lua` builds a `bashunit`
+   command tailored to the selected test type (`poly-test.test-type`) and always appends
+   `--log-junit <cache>/poly-test/bash/<safe-project-path>/junit.xml`.
 2. **Debug** — `dap_launch_test()` configures `bashdb` with the resolved
    absolute `bashunit` binary as the `program`, passes the same args, and
    registers a session-name-scoped `event_terminated` listener that reloads the
    JUnit report after the session ends (does not interfere with non-test
-   `<leader>rd` bash debug sessions).
-3. **Report** — `modules.bash.test-report` registers a `LangAdapter` with the
-   shared `modules.common.test-report` core. `junit-xml.lua` parses bashunit's
+   bash debug sessions).
+3. **Report** — the report side (`lua/poly-test/lang/bash/report.lua`) gives the results to the
+   shared `poly-test.report` core. `junit-xml.lua` parses bashunit's
    single-`<testsuite>` XML, reverses humanized test names via a per-file
    treesitter walk, aggregates data-provider invocations, and extracts a useful
    failure message from the multi-line `<failure>` body.
 4. **Signs / Trouble / tree** — handled by the shared core
-   (`modules.common.test-report`). Diagnostic source: `bashunit`. Trouble source:
-   `bashunit_test_diagnostics`.
+   (`poly-test.report`). Diagnostic source: `bashunit`. Trouble source:
+   `poly_test_bash`.
 
 ## Files
 
 ```
-modules/bash/
-├── bashunit-test/init.lua        — command builder + DAP entry point
-└── test-report/
-    ├── init.lua                  — registers sh/bash adapters with shared core
-    ├── junit-xml.lua             — bashunit XML parser
-    └── lang/bash.lua             — LangAdapter (positions, ids, diagnostics)
+lua/poly-test/lang/bash/
+├── init.lua       — the language table (report side + run side)
+├── bashunit.lua   — command builder + DAP entry point
+├── junit-xml.lua  — bashunit XML parser
+└── report.lua     — report side (positions, ids, diagnostics)
 ```
 
-Wire-up lives in:
-- `lua/plugins/overseer/tasks/lang/sh-runner.lua` — delegates test methods here.
-- `lua/plugins/overseer/tasks/run_tests.lua` — maps `sh`/`bash` → `bashunit_report`.
-- `lua/plugins/overseer/test-report-dispatcher.lua` — registers dispatch maps.
-- `lua/overseer/component/test_report/bashunit_report.lua` — overseer component.
-- `lua/plugins/editor/trouble-nvim.lua` — Trouble filter source.
-- `lua/utils/constants.lua` — `M.bash` block (binary path + source names).
+The report component (`lua/overseer/component/poly_test/report.lua`) and the Trouble modes
+(`lua/trouble/sources/poly_test.lua`) are the same for all languages.
 
 ## Known limitations
 
@@ -98,7 +92,7 @@ Wire-up lives in:
       `tear_down_after_script` (they run in the parent shell).
     - Add `set -x` to the test for trace output.
     - Extract the logic under test into a standalone script and debug it with
-      the regular `<leader>rd` runner.
+      a plain bash debug session.
 - **Stop-on-launch.** `bashdb` with `request: "launch"` always halts at the
   first executable line of `program` (`bashunit` itself). There is no
   `stopOnEntry: false` switch — press Continue once after the session attaches.

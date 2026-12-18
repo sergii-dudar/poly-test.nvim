@@ -713,8 +713,9 @@ function M.process(report_dir, filetype, task_id)
                     break
                 end
             end
-            if has_any_failures and adapter.trouble_source then
-                vim.cmd("Trouble " .. adapter.trouble_source .. " open")
+            -- trouble.nvim is optional: without its command the report must still finish (summary, tree view).
+            if has_any_failures and adapter.trouble_source and vim.fn.exists(":Trouble") == 2 then
+                pcall(vim.cmd, "Trouble " .. adapter.trouble_source .. " open")
             end
 
             -- Time is the sum of the reported per-test times of this run (same figure as the

@@ -33,8 +33,8 @@ class-method line) plus an aggregated summary sign at the top of the file.
 
 Python interpreter resolution order:
 
-1. `constants.python.python_bin` (manual override in `lua/utils/constants.lua`,
-   `nil` by default) — if executable.
+1. The option `languages.python.python_bin` of `setup()` (manual override, not set by default) — if
+   executable.
 2. `$VIRTUAL_ENV/bin/python`.
 3. `<project_root>/.venv/bin/python` or `<project_root>/venv/bin/python`.
 4. `python3` / `python` on `$PATH`.
@@ -60,23 +60,23 @@ Tests follow standard pytest conventions:
 
 ## How it works
 
-1. **Run** — `lua/modules/python/pytest-test/init.lua` builds a `python -m pytest`
-   command tailored to the selected `task.test_type` and always appends
-   `--junit-xml=<cache>/test-report/python/<safe-project-path>/junit.xml`.
+1. **Run** — `lua/poly-test/lang/python/pytest.lua` builds a `python -m pytest`
+   command tailored to the selected test type (`poly-test.test-type`) and always appends
+   `--junit-xml=<cache>/poly-test/python/<safe-project-path>/junit.xml`.
 2. **Debug** — `dap_launch_test()` configures the LazyVim-registered `python`
    DAP adapter (debugpy) with `module = "pytest"`, the same args as a normal
    run, `cwd = project_root`, and `pythonPath` set to the resolved interpreter.
    A session-name-scoped `event_terminated` listener reloads the JUnit report
-   after the session ends (does not interfere with non-test `<leader>rd`
+   after the session ends (does not interfere with non-test
    python debug sessions).
-3. **Report** — `modules.python.test-report` registers a `LangAdapter` with
-   the shared `modules.common.test-report` core. `junit-xml.lua` parses
+3. **Report** — the report side (`lua/poly-test/lang/python/report.lua`) gives the results to
+   the shared `poly-test.report` core. `junit-xml.lua` parses
    pytest's XML, derives the source file from `classname` (pytest doesn't
    reliably emit `file=` attrs by default), splits class vs module-level
    tests, and aggregates parametrize invocations.
 4. **Signs / Trouble / tree** — handled by the shared core
-   (`modules.common.test-report`). Diagnostic source: `pytest`. Trouble
-   source: `pytest_test_diagnostics`.
+   (`poly-test.report`). Diagnostic source: `pytest`. Trouble
+   source: `poly_test_python`.
 
 ## Test ID convention
 
@@ -85,7 +85,7 @@ Tests follow standard pytest conventions:
 <abs_file_path>#<TestClass>.<test_method>   (class-based method)
 ```
 
-The `#` separator is required by the shared test-report core (which splits
+The `#` separator is required by the shared report core (which splits
 ids on the first `#`). Member shape (`Class.method` vs `test_fn`) matches
 the keys returned by `find_test_positions`.
 
@@ -95,21 +95,15 @@ Parametrize invocations (`test_fizzbuzz[3-Fizz]`, `test_fizzbuzz[5-Buzz]`,
 ## Files
 
 ```
-modules/python/
-├── pytest-test/init.lua          — command builder + DAP entry point
-└── test-report/
-    ├── init.lua                  — registers `python` adapter with shared core
-    ├── junit-xml.lua             — pytest XML parser
-    └── lang/python.lua           — LangAdapter (positions, ids, diagnostics)
+lua/poly-test/lang/python/
+├── init.lua       — the language table (report side + run side)
+├── pytest.lua     — command builder + DAP entry point
+├── junit-xml.lua  — pytest XML parser
+└── report.lua     — report side (positions, ids, diagnostics)
 ```
 
-Wire-up lives in:
-- `lua/plugins/overseer/tasks/lang/python-runner.lua` — delegates test methods here.
-- `lua/plugins/overseer/tasks/run_tests.lua` — maps `python` → `pytest_report`.
-- `lua/plugins/overseer/test-report-dispatcher.lua` — registers dispatch maps.
-- `lua/overseer/component/test_report/pytest_report.lua` — overseer component.
-- `lua/plugins/editor/trouble-nvim.lua` — Trouble filter source.
-- `lua/utils/constants.lua` — `M.python` block (interpreter path + source names).
+The report component (`lua/overseer/component/poly_test/report.lua`) and the Trouble modes
+(`lua/trouble/sources/poly_test.lua`) are the same for all languages.
 
 ## Known limitations
 

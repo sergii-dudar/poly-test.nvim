@@ -93,9 +93,14 @@ end
 --- Toggle the Trouble view of the test diagnostics of the current language.
 function M.trouble()
     local _, language = current("trouble diagnostics")
-    if language and language.trouble_source then
-        vim.cmd("Trouble " .. language.trouble_source .. " toggle")
+    if not language or not language.trouble_source then
+        return
     end
+    if vim.fn.exists(":Trouble") ~= 2 then
+        vim.notify("poly-test: trouble.nvim is not installed", vim.log.levels.WARN)
+        return
+    end
+    vim.cmd("Trouble " .. language.trouble_source .. " toggle")
 end
 
 --- Open the test diagnostics of the current language in the Snacks diagnostics picker.

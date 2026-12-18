@@ -36,7 +36,9 @@
 ---@field id_to_display       fun(id: string): poly_test.IdDisplay
 ---@field group_separator     string   Separator for group hierarchy ("." for java, "::" for rust).
 ---@field diagnostic_source   string   Value placed in vim.diagnostic entries `source` field.
----@field trouble_source?     string   Trouble mode of the test diagnostics (`poly_test_<id>`, see `lang.trouble_mode`).
+---@field trouble_source?     string   Trouble mode of the test diagnostics. The built-in languages use `poly_test_<id>`
+---                                    (declared by the plugin). A language of the user names a mode of its own
+---                                    trouble.nvim `modes` option, or leaves it empty (no Trouble).
 ---@field display_name?       string   Human label for the tree-view header (e.g. "JUnit"); defaults to the filetype.
 ---@field clear_cache?        fun()
 ---@field clear_reports?      fun(dirs: string[]) Delete the previous run's report files (called before a run starts).

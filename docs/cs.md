@@ -1,8 +1,7 @@
 # C# test integration
 
-Run / debug C# tests (xunit, nunit, mstest) through the shared overseer +
-test-report pipeline, with signs, diagnostics, tree view and stdout/stderr
-output — same UX as the Java/Rust integrations.
+Run and debug C# tests (xunit, nunit, mstest) through the Overseer and report pipeline of poly-test, with signs,
+diagnostics, the tree view and the stdout/stderr output, the same as for Java and Rust.
 
 ## How it works
 
@@ -10,13 +9,13 @@ output — same UX as the Java/Rust integrations.
   (`--logger "trx;LogFileName=..." --results-directory <root>/TestResults/nvim`).
   TRX is uniform across xunit / nunit / mstest (all run on the VSTest platform),
   so **no per-project NuGet packages are required**.
-- **Discovery**: treesitter (`modules/cs/cs-ts-util.lua`) finds the test method
+- **Discovery**: treesitter (`lua/poly-test/lang/cs/ts.lua`) finds the test method
   under the cursor / test classes in a file and builds a
   `--filter "FullyQualifiedName~..."` expression. A method counts as a test when
   it carries a known attribute: `Fact`/`Theory` (xunit), `Test`/`TestCase`/
   `TestCaseSource` (nunit), `TestMethod`/`DataTestMethod` (mstest).
-- **Report**: `modules/cs/test-report/` parses the TRX (`trx-xml.lua`) and feeds
-  `modules/common/test-report`. Parametrized cases (xunit `[Theory]`,
+- **Report**: `lua/poly-test/lang/cs/` parses the TRX (`trx-xml.lua`) and feeds
+  `lua/poly-test/report/`. Parametrized cases (xunit `[Theory]`,
   nunit `[TestCase]`, mstest `[DataRow]`) are aggregated into one test with
   multiple invocations. Failure messages + `:line N` from the stacktrace become
   diagnostics.
@@ -59,8 +58,8 @@ output — same UX as the Java/Rust integrations.
 
 Debug tests run as an overseer `DEBUG_TESTS` task with `VSTEST_HOST_DEBUG=1`.
 The testhost prints its PID and waits. The generic
-`overseer/component/debug/dap_ctrl_component.lua` resolves the language's
-`dap_output_attacher` (declared on `cs-runner.lua`), which matches the
+`overseer/component/poly_test/dap_attach.lua` resolves the language's
+`dap_output_attacher` (declared in `lua/poly-test/lang/cs/init.lua`), which matches the
 `Process Id: N, Name: <dotnet|testhost>` banner and attaches **netcoredbg**.
 This mirrors Java's JDWP flow (Java declares its own `dap_output_attacher`), so
 `<leader>tl` (re-run last in debug) and

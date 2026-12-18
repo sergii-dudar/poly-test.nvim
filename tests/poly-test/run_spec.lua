@@ -111,13 +111,25 @@ describe("poly-test.run", function()
             assert.are.same({ "on_exit_set_status" }, names(spec))
         end)
 
-        it("uses the quickfix components without a report dir", function()
+        it("uses the quickfix components without any report dir", function()
+            -- given
+            toy.get_test_report_dir = nil
+
             -- when
             local spec = run.task_spec(toy, { test_type = 2 }, { cmd = { "x" } }, "toy")
 
             -- then
             assert.are.same({ "on_output_quickfix", "on_result_diagnostics", "on_exit_set_status" }, names(spec))
             assert.is_true(spec.components[1].set_diagnostics)
+        end)
+
+        it("falls back to the report dir of a loaded report without get_run_report_dir", function()
+            -- when
+            local spec = run.task_spec(toy, { test_type = 2 }, { cmd = { "x" } }, "toy")
+
+            -- then
+            assert.are.equal("poly_test.report", spec.components[1][1])
+            assert.are.equal("/toy/report-loaded", spec.components[1].report_dir)
         end)
 
         it("takes the report dir of the language when the command has none", function()
@@ -151,20 +163,26 @@ describe("poly-test.run", function()
         it("sets the cwd of the command and the env of the option, but no empty env", function()
             -- given
             require("poly-test.config").setup({
-                languages = { toy = {
-                    env = function(ctx)
-                        return { A = tostring(ctx.test_type) }
-                    end,
-                } },
+                languages = {
+                    toy = {
+                        env = function(ctx)
+                            return { A = tostring(ctx.test_type) }
+                        end,
+                    },
+                },
             })
 
             -- when
             local spec = run.task_spec(toy, { test_type = 2 }, { cmd = { "x" }, cwd = "/work" }, "toy")
-            require("poly-test.config").setup({ languages = { toy = {
-                env = function()
-                    return {}
-                end,
-            } } })
+            require("poly-test.config").setup({
+                languages = {
+                    toy = {
+                        env = function()
+                            return {}
+                        end,
+                    },
+                },
+            })
             local without = run.task_spec(toy, { test_type = 2 }, { cmd = { "x" } }, "toy")
 
             -- then
@@ -251,11 +269,15 @@ describe("poly-test.run", function()
 
         it("stops after a failed prepare option of the user", function()
             -- given
-            require("poly-test.config").setup({ languages = { toy = {
-                prepare = function()
-                    return false
-                end,
-            } } })
+            require("poly-test.config").setup({
+                languages = {
+                    toy = {
+                        prepare = function()
+                            return false
+                        end,
+                    },
+                },
+            })
 
             -- when
             run.run({ test_type = test_types.FILE_TESTS })
@@ -281,6 +303,30 @@ describe("poly-test.run", function()
             assert.are.same({ "start", "dispose:true" }, first.calls)
             assert.are.same({ "start" }, other.calls)
             assert.are.equal(3, #state.tasks)
+        end)
+
+        it("keeps one task when a second run starts during the prepare of the first", function()
+            -- given: the prompts of the first run end after the whole second run
+            local nested = false
+            toy.prepare_test_context = function()
+                if not nested then
+                    nested = true
+                    run.run({ test_type = test_types.FILE_TESTS })
+                end
+                return true
+            end
+
+            -- when
+            run.run({ test_type = test_types.FILE_TESTS })
+
+            -- then
+            local running = vim.tbl_filter(function(t)
+                return t:is_running()
+            end, state.tasks)
+            assert.are.equal(2, #state.tasks)
+            assert.are.same({ "start", "dispose:true" }, state.tasks[1].calls)
+            assert.are.same({ state.tasks[2] }, running)
+            assert.are.equal(state.tasks[2], run.last().task)
         end)
 
         it("ends the DAP session of a running own task before it disposes the task", function()

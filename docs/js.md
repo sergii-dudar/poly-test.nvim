@@ -31,11 +31,7 @@ aggregated summary sign at the top of the file.
 
 ## Plain run / debug (non-test)
 
-`<leader>rr` / `<leader>rd` run and debug the current file with **Deno**
-(`deno run`). Deno executes both `.js` and `.ts` natively, so one config covers
-both. Debug uses the `pwa-node` (js-debug) adapter with
-`runtimeExecutable = "deno"` + `--inspect-wait` and `attachSimplePort = 9229`.
-This is separate from the jest test pipeline.
+The plugin runs tests only. A plain run or debug of a JS/TS file is not part of it.
 
 ## Required dependencies
 
@@ -44,8 +40,7 @@ This is separate from the jest test pipeline.
 | `jest`                     | Test runner. Emits JSON via `--json --outputFile=`.       | `npm i -D jest` (project devDependency) |
 | `node`                     | Runs jest; runs `jest.js` for `<leader>td` test debug.    | nvm / system node |
 | `ts-jest` (TS only)        | TypeScript transpile for jest.                            | `npm i -D ts-jest typescript` |
-| `js-debug-adapter`         | DAP adapter (`pwa-node`) for test + plain debug.          | `:MasonInstall js-debug-adapter` |
-| `deno`                     | Plain `<leader>rr` / `<leader>rd` runtime.                | system deno |
+| `js-debug-adapter`         | DAP adapter (`pwa-node`) for a test debug.                | `:MasonInstall js-debug-adapter` |
 | Tree-sitter `javascript`/`typescript`/`tsx` | Discovers `test`/`it`/`describe` calls. | `:TSInstall javascript typescript tsx` |
 
 jest binary resolution order:
@@ -69,24 +64,24 @@ Tests follow standard jest conventions:
 
 ## How it works
 
-1. **Run** — `lua/modules/js/jest-test/init.lua` builds a `jest` command
-   tailored to the selected `task.test_type` and always appends
-   `--json --testLocationInResults --outputFile=<cache>/test-report/js/<safe-project-path>/results.json`.
+1. **Run** — `lua/poly-test/lang/js/jest.lua` builds a `jest` command
+   tailored to the selected test type (`poly-test.test-type`) and always appends
+   `--json --testLocationInResults --outputFile=<cache>/poly-test/js/<safe-project-path>/results.json`.
    The task runs with `cwd = project_root` so jest finds its config.
 2. **Debug** — `dap_launch_test()` launches `node <root>/node_modules/jest/bin/jest.js`
    via the `pwa-node` adapter with `--runInBand`, the same target/pattern as a
    normal run, source maps enabled (so `.ts` breakpoints resolve through
    ts-jest). A session-name-scoped (`"Jest: Debug test"`) `event_terminated`
    listener reloads the report afterwards — it does **not** interfere with the
-   plain `<leader>rd` Deno debug session.
-3. **Report** — `modules.js.test-report` registers a `LangAdapter` with the
-   shared `modules.common.test-report` core. `jest-json.lua` parses jest's JSON,
+   debug sessions that are not test runs.
+3. **Report** — the report side (`lua/poly-test/lang/js/report.lua`) gives the results to the
+   shared `poly-test.report` core. `jest-json.lua` parses jest's JSON,
    groups a file's assertions by `location.line` (so each `test.each` block
    collapses to one test with N invocations), and cleans ANSI from failure
    messages.
 4. **Signs / Trouble / tree** — handled by the shared core
-   (`modules.common.test-report`). Diagnostic source: `jest`. Trouble source:
-   `jest_test_diagnostics`.
+   (`poly-test.report`). Diagnostic source: `jest`. Trouble source:
+   `poly_test_js`.
 
 ## Test ID convention
 
@@ -99,7 +94,7 @@ jest's `location.line` and the treesitter start-line of each `test`/`it` call
 always agree on this row — including parametrized `test.each`, where every
 expansion shares one source line. This is what makes parametrize aggregation
 and single-test reruns robust without parsing runtime-expanded names. The `#`
-separator is required by the shared test-report core. Human-readable names
+separator is required by the shared report core. Human-readable names
 (`describe › nested › title`) are resolved for display via `id_to_display`.
 
 ## Single-test (filtered) runs
@@ -114,25 +109,15 @@ skipped tests still show a skipped marker.
 ## Files
 
 ```
-modules/js/
-├── jest-test/init.lua            — command builder + DAP entry point + cursor→pattern
-└── test-report/
-    ├── init.lua                  — registers the adapter for all JS/TS filetypes
-    ├── jest-json.lua             — jest JSON parser (group-by-line, ANSI clean)
-    └── lang/js.lua               — LangAdapter (treesitter positions, ids, diagnostics)
+lua/poly-test/lang/js/
+├── init.lua       — the language table for all JS/TS filetypes (report side + run side)
+├── jest.lua       — command builder + DAP entry point + cursor→pattern
+├── jest-json.lua  — jest JSON parser (group-by-line, ANSI clean)
+└── report.lua     — report side (treesitter positions, ids, diagnostics)
 ```
 
-Wire-up lives in:
-- `lua/plugins/overseer/tasks/lang/js-runner.lua` — delegates test methods here;
-  also holds the Deno plain run/debug config.
-- `lua/plugins/overseer/tasks/lang-runner-resolver.lua` — registers the runner
-  for `javascript` / `typescript` / `javascriptreact` / `typescriptreact`.
-- `lua/plugins/overseer/tasks/run_tests.lua` — maps the filetypes → `jest_report`
-  (and threads the optional `cwd` from the TestCmd to the overseer task).
-- `lua/plugins/overseer/test-report-dispatcher.lua` — registers dispatch maps.
-- `lua/overseer/component/test_report/jest_report.lua` — overseer component.
-- `lua/plugins/editor/trouble-nvim.lua` — Trouble filter source.
-- `lua/utils/constants.lua` — `M.js` block (diagnostic / source names).
+The report component (`lua/overseer/component/poly_test/report.lua`) and the Trouble modes
+(`lua/trouble/sources/poly_test.lua`) are the same for all languages.
 
 ## Known limitations
 

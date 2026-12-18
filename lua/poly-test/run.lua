@@ -99,7 +99,12 @@ end
 ---@return table task definition for `overseer.new_task`
 function M.task_spec(language, context, test_cmd, filetype)
     local cmd = test_cmd.cmd
-    local report_dir = test_cmd.report_dir or (language.get_run_report_dir and language.get_run_report_dir())
+    local report_dir = test_cmd.report_dir
+    if not report_dir then
+        -- the report dir of a run in the current buffer, else the one of a loaded report
+        local get_dir = language.get_run_report_dir or language.get_test_report_dir
+        report_dir = get_dir and get_dir()
+    end
     local components = { "on_exit_set_status" }
     if context.is_debug then
         table.insert(components, { "poly_test.dap_attach", filetype = filetype })
@@ -225,6 +230,9 @@ function M.run(context)
     local test_cmd = language.build_run_test_cmd(context)
     local spec = M.task_spec(language, context, test_cmd, filetype)
     log.debug("run: " .. vim.inspect({ name = spec.name, cmd = spec.cmd, cwd = spec.cwd }))
+    -- A second run can start while this one waits in its prompts or its prepare hook (e.g. a build): end the task
+    -- that run created, so one test task runs at a time (the run whose prompts end last wins).
+    dispose_own_task()
     local task = require("overseer").new_task(spec)
     own_task = task
     task:start()

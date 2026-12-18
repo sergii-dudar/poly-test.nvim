@@ -285,6 +285,11 @@ describe("poly-test", function()
     end)
 
     it("toggles the Trouble mode of the language of the buffer", function()
+        -- given
+        vim.fn.exists = function(name)
+            return name == ":Trouble" and 2 or 0
+        end
+
         -- when
         poly.trouble()
 
@@ -292,14 +297,30 @@ describe("poly-test", function()
         assert.are.same({ "Trouble poly_test_toy toggle" }, state.commands)
     end)
 
+    it("warns without trouble.nvim and runs no command", function()
+        -- given
+        vim.fn.exists = function()
+            return 0
+        end
+
+        -- when
+        poly.trouble()
+
+        -- then
+        assert.are.same({}, state.commands)
+        assert.are.equal("poly-test: trouble.nvim is not installed", state.notifications[1].message)
+        assert.are.equal(vim.log.levels.WARN, state.notifications[1].level)
+    end)
+
     it("opens the diagnostics picker filtered on the diagnostic source of the language", function()
         -- given
         local opts
-        _G.Snacks = { picker = {
-            diagnostics = function(o)
-                opts = o
-            end,
-        } }
+        _G.Snacks =
+            { picker = {
+                diagnostics = function(o)
+                    opts = o
+                end,
+            } }
 
         -- when
         poly.diagnostics()

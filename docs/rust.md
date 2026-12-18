@@ -31,7 +31,7 @@ integration aborts with a clear install message instead of silently falling back
 
 ## How it works
 
-1. **Test discovery & cmd construction** (`lua/modules/rust/cargo-test/init.lua`):
+1. **Test discovery & cmd construction** (`lua/poly-test/lang/rust/cargo.lua`):
    - For `CURRENT_TEST` / `FILE_TESTS`: queries rust-analyzer
      `experimental/runnables` at cursor / file. The exact `cargo test ...` args
      it returns are translated to `cargo nextest run -E 'test(=<name>)' ...`.
@@ -43,16 +43,16 @@ integration aborts with a clear install message instead of silently falling back
 2. **JUnit XML emission** is injected non-intrusively via:
    ```bash
    cargo nextest run \
-     --tool-config-file copilot-cli:~/.cache/nvim/test-report/nextest.toml ...
+     --tool-config-file copilot-cli:~/.cache/nvim/poly-test/nextest.toml ...
    ```
    The tool-config file (auto-created) sets `[profile.default.junit] path = "junit.xml"`.
    `--tool-config-file` *composes* with the user's `.config/nextest.toml` (user
    config wins), so existing repo configs are not clobbered.
 
-3. **Report parsing** (`lua/modules/rust/test-report/nextest-xml.lua`):
+3. **Report parsing** (`lua/poly-test/lang/rust/nextest-xml.lua`):
    nextest writes `<workspace_root>/target/nextest/default/junit.xml`. The
    overseer `cargo_report` component triggers parsing on task completion and
-   feeds results into the generic `lua/modules/common/test-report` core.
+   feeds results into the generic `lua/poly-test/report/` core.
 
 4. **Test ID format**: `<binary_id>::<module_path>#<fn_name>`
    - `binary_id` = `<crate>` for lib, `<crate>$<name>` for `src/bin/<name>.rs`,
