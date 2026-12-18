@@ -96,8 +96,28 @@ opts = {
 }
 ```
 
-The action names are in [lua/poly-test/config.lua](lua/poly-test/config.lua). In the tree view, `g?` shows its
-keys.
+The action names are in [lua/poly-test/config.lua](lua/poly-test/config.lua). In the output split, `q` closes it.
+
+## Tree view
+
+`<leader>tv` opens the tree view of the last report on the right side. By default, it also opens after each run
+(`<leader>tV` turns this on or off).
+
+- The header shows the number of tests (all, passed, failed, skipped) and the time of the run.
+- The tests are in a tree: package, class, test in Java, and the groups of each language in the other languages.
+  Each line has a status icon and the time. The failed tests come first.
+- A rerun from the tree view marks the tests that run, and the tree updates when the run ends.
+
+The keys in the tree view:
+
+- `<CR>`, `o` or `gd` go to the test in its file
+- `r` runs the test, the class or the package under the cursor again, `R` debugs it
+- `O` shows the output of the test, `<leader>O` the full Overseer log
+- `]d` and `[d` go to the next and the previous failed test
+- `<Tab>` or the middle mouse button opens or closes a node
+- `V` turns the open after each run on or off
+- `<leader>G` builds the tree again from the last report
+- `g?` or `<leader>?` shows these keys, `q` closes the tree view
 
 ## Options
 
