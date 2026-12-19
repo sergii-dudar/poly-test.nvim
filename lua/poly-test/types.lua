@@ -64,7 +64,9 @@
 ---@field is_debug boolean|nil
 ---@field report_scope? poly_test.RunScope  What the run covers, taken from the buffer/cursor when the key was
 ---                                         pressed (`run.run`); the tree view marks only that as running.
----@field package_name? string              ALL_DIR_TESTS of a tree view group: the package to run.
+---@field package_name? string              ALL_DIR_TESTS of a tree view group: the package to run (Java).
+---@field dir? string                       ALL_DIR_TESTS of a tree view group: the folder of all files of the group
+---                                         (the other languages; without it, the folder of the current buffer).
 ---@field env? table<string, string>        The `env` hook of the language options, set by `run.run` for a direct
 ---                                         DAP launch (`dap_launch_test`): the language puts it in its DAP config.
 

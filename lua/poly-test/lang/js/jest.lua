@@ -69,7 +69,14 @@ local function find_project_root(start)
 end
 
 ---@return string
+-- The project root of the last test while a toggle of it (`TOGGLE_LAST_DEBUG`) builds its command or debug launch:
+-- the current buffer can belong to another project.
+local toggle_root
+
 function M.project_root()
+    if toggle_root then
+        return toggle_root
+    end
     local file = vim.fn.expand("%:p")
     local start = (file ~= "" and vim.fn.fnamemodify(file, ":h")) or vim.fn.getcwd()
     if _root_cache[start] ~= nil then
@@ -415,7 +422,7 @@ local function resolve_test_selection(context, opts)
     elseif t == test_types.ALL_TESTS or t == test_types.ALL_MODULES_TESTS or t == test_types.SELECTED_MODULES_TESTS then
         return { targets = {}, filtered = false }
     elseif t == test_types.ALL_DIR_TESTS then
-        return { targets = { vim.fn.expand("%:p:h") }, filtered = false }
+        return { targets = { context.dir or vim.fn.expand("%:p:h") }, filtered = false }
     elseif t == test_types.FILE_TESTS then
         return { targets = { file }, filtered = false }
     elseif t == test_types.CURRENT_TEST or t == test_types.CURRENT_PARAMETRIZED_NUM_TEST then
@@ -451,9 +458,22 @@ function M.prepare_test_context(context)
     return true
 end
 
+--- Run `fn(context)`; for a toggle of the last test, `M.project_root()` gives the root of that test meanwhile.
+---@param context poly_test.Context
+---@param fn fun(context: poly_test.Context): any
+local function with_toggle_root(context, fn)
+    toggle_root = context.test_type == test_types.TOGGLE_LAST_DEBUG and state.last and state.last.root or nil
+    local ok, result = pcall(fn, context)
+    toggle_root = nil
+    if not ok then
+        error(result, 0)
+    end
+    return result
+end
+
 ---@param context poly_test.Context
 ---@return poly_test.TestCmd
-function M.build_run_test_cmd(context)
+local function build_run_test_cmd(context)
     if not jest_available() then
         return abort("jest not found (npm i -D jest)")
     end
@@ -466,16 +486,24 @@ function M.build_run_test_cmd(context)
     end
 
     write_run_meta(sel.filtered)
-    state.last = { targets = sel.targets, extra = sel.extra, filtered = sel.filtered }
+    state.last = { targets = sel.targets, extra = sel.extra, filtered = sel.filtered, root = M.project_root() }
     local cmd = build_cmd(sel.targets, sel.extra)
     return { cmd = cmd, report_dir = M.get_test_report_dir(), cwd = root }
+end
+
+---@param context poly_test.Context
+function M.build_run_test_cmd(context)
+    return with_toggle_root(context, build_run_test_cmd)
 end
 
 --------------------------------------------------------------------------------
 -- DAP debug (node + jest.js via pwa-node / js-debug-adapter).
 
+-- Report folder of the last debug launch, read by the session-end listener (registered once).
+local debug_report_dir
+
 ---@param context poly_test.Context
-function M.dap_launch_test(context)
+local function dap_launch_test(context)
     if not jest_available() then
         vim.notify("jest not found; cannot debug", vim.log.levels.ERROR)
         return
@@ -514,13 +542,22 @@ function M.dap_launch_test(context)
         table.insert(args, tgt)
     end
 
-    state.last = { targets = sel.targets, extra = sel.extra, filtered = sel.filtered, filetype = vim.bo.filetype }
+    state.last = {
+        targets = sel.targets,
+        extra = sel.extra,
+        filtered = sel.filtered,
+        -- a toggle keeps the filetype of the last test (the current buffer can be of another language)
+        filetype = toggle_root and (state.last.filetype or "javascript") or vim.bo.filetype,
+        root = M.project_root(),
+    }
     write_run_meta(sel.filtered)
 
     local dap = require("dap")
 
     -- Reload the report only when OUR jest test session ends (plain `<leader>rd`
     -- debug-current-file also uses pwa-node; don't reload for those).
+    -- The report folder of this launch: at the end of the session the current buffer can belong to another project.
+    debug_report_dir = M.get_test_report_dir()
     if not dap.listeners.after.event_terminated["js-test-report-reload"] then
         dap.listeners.after.event_terminated["js-test-report-reload"] = function(session, _body)
             local cfg = session and session.config
@@ -536,7 +573,7 @@ function M.dap_launch_test(context)
                     -- name) from the tree. This mirrors the non-debug run path
                     -- (overseer jest_report component -> process, no clear).
                     local core = require("poly-test.report")
-                    local report_dir = M.get_test_report_dir()
+                    local report_dir = debug_report_dir or M.get_test_report_dir()
                     core.process(report_dir, (state.last and state.last.filetype) or "javascript")
                 end)
             end)
@@ -558,6 +595,11 @@ function M.dap_launch_test(context)
         skipFiles = { "<node_internals>/**", "**/node_modules/**" },
         resolveSourceMapLocations = { root .. "/**", "!**/node_modules/**" },
     })
+end
+
+---@param context poly_test.Context
+function M.dap_launch_test(context)
+    return with_toggle_root(context, dap_launch_test)
 end
 
 return M

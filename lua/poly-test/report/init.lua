@@ -123,6 +123,21 @@ local function set_sign(bufnr, line, sign, id)
     })
 end
 
+--- The current 0-based line of a test in its file: the line of its result sign, which follows the edits since the
+--- report (the positions of the report do not). Nil when no buffer of the file has the sign of that test.
+---@param file_path string
+---@param id string result id "<container_id>#<member>"
+---@return integer|nil
+function M.sign_line(file_path, id)
+    for bufnr, marks in pairs(sign_marks) do
+        local mark = marks[id]
+        if mark and vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_get_name(bufnr) == file_path then
+            return vim.api.nvim_buf_get_extmark_by_id(bufnr, ns_signs, mark.id, {})[1]
+        end
+    end
+    return nil
+end
+
 --- Restyle a tracked sign where the extmark is now (it follows edits). False when the
 --- extmark is gone (lines deleted, namespace cleared).
 ---@param bufnr integer
@@ -760,9 +775,10 @@ function M.process(report_dir, filetype, task_id, test_type)
 
             require("overseer").close()
 
+            -- Failures of this language only: the Trouble mode of this run shows nothing for another language.
             local has_any_failures = false
-            for _, r in pairs(last_results) do
-                if r.status == "failed" then
+            for id, r in pairs(last_results) do
+                if r.status == "failed" and (last_result_filetypes[id] or filetype) == filetype then
                     has_any_failures = true
                     break
                 end

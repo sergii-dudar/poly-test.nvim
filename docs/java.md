@@ -32,7 +32,8 @@ java = {
 ```
 
 - An agent jar that does not exist is skipped, with one warning in the session. The order of `agents` is the
-  order of the `-javaagent:` arguments.
+  order of the `-javaagent:` arguments. For a glob, the last match in version order is used (the newest version:
+  `1.14` comes after `1.9`).
 - Without the launcher jar, a run shows an error with the option name and the install script, and starts no JVM.
 
 ## Test types
@@ -40,19 +41,21 @@ java = {
 | Key | JUnit selector |
 |---|---|
 | nearest (`<leader>tt`) | `--select-method=<class>#<method>(<parameter types>)`; `javap` reads the parameter types of the compiled method |
-| param (`<leader>tp`) | asks for the test number (1-based) and runs `--select-iteration=method:...[N-1]` |
+| param (`<leader>tp`) | asks for the test number (1-based; the prompt shows the last number, or the one of `:PolyTest param_num N`) and runs `--select-iteration=method:...[N-1]` |
 | file (`<leader>tf`) | `--select-class=<class>` |
 | dir (`r` on a package in the tree view) | `--select-package=<package>` |
 | all (`<leader>ta`) | `--scan-class-path=<test classes of the module>` |
 | modules / all_modules (`<leader>tm` / `<leader>tM`) | one launcher run for each module with test classes, chained; `<leader>tm` opens a module picker |
 
-- **Abstract test class**: nearest and file run the implementation. jdtls finds them; with more than one, a picker
-  opens. A dismissed picker runs nothing.
+- **Abstract test class**: nearest and file run the implementation. jdtls finds them (all subtypes, also below an
+  abstract subclass, from the jdtls client of the current buffer); with more than one, a picker opens. A dismissed
+  picker runs nothing.
 - **Test classes**: the launcher includes classes whose names end with `Test`, `Tests`, `IT` or `Spec`, and the
   engine `junit-jupiter`. Stdout and stderr of each test are captured into the report.
 - **Debug**: the JVM starts with `-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=5005` and waits.
   When the output shows `Listening for transport dt_socket at address: 5005`, the debugger attaches (option
-  `dap_attach`, else a `java` attach config of nvim-dap). The test output goes to the nvim-dap-ui console.
+  `dap_attach`, else a `java` attach config of nvim-dap). The test output goes to the nvim-dap-ui console. When
+  the attach fails, an error shows and the task stops, so the JVM does not wait for a debugger.
 - **Debug toggle** (`<leader>tD`): the last nearest or param run again, with the other debug flag, from any Java
   buffer of the project.
 
@@ -71,7 +74,8 @@ A file under `src/test/` or a class with test methods counts as a test file.
 
 The report side reads `TEST-*.xml`, merges the iterations of a parametrized test into one result, keeps nested
 classes apart (`com.acme.FooTest$Inner#test`), and takes the error line from the stack trace. A class index of
-each module maps a class to its file. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
+each module maps a class to its file; a class that is not in the module of the report comes from the same kind of
+index of the workspace (Neovim's cwd). [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
 ## Files
 

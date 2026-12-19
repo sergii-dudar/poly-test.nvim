@@ -366,6 +366,35 @@ local function collect_member_ids(group, ids)
     end
 end
 
+--- The deepest folder that holds the source files of every container in a group subtree (nil without files).
+---@param group report_view.GroupNode
+---@return string|nil
+local function group_folder(group)
+    local folder
+    local function walk(node)
+        for _, cont in ipairs(node.containers) do
+            local dir = cont.file_path and vim.fs.dirname(cont.file_path)
+            if dir then
+                -- go up from the folder so far until it holds `dir` (the root folder holds every path)
+                while folder and dir ~= folder and not vim.startswith(dir, folder == "/" and "/" or folder .. "/") do
+                    local up = vim.fs.dirname(folder)
+                    if up == folder then
+                        break
+                    end
+                    folder = up
+                end
+                folder = folder or dir
+            end
+        end
+        for _, child in ipairs(node.children) do
+            walk(child)
+        end
+    end
+    walk(group)
+    -- No common folder below the root (files of unrelated places): the run uses the folder of the current buffer.
+    return folder ~= "/" and folder or nil
+end
+
 --- Collect expansion state from the tree keyed by full_path/container_id.
 local function collect_expansion_state(tree)
     local exp = {}
@@ -696,6 +725,10 @@ local function refresh()
 
     local lines, line_map, highlights = render()
     state.line_map = line_map
+    -- A buffer line cannot hold a newline (a test name can): a space keeps the byte columns of the highlights.
+    for i, line in ipairs(lines) do
+        lines[i] = line:gsub("[\r\n]", " ")
+    end
 
     vim.bo[state.bufnr].modifiable = true
     vim.api.nvim_buf_set_lines(state.bufnr, 0, -1, false, lines)
@@ -843,6 +876,11 @@ local function member_line(info)
     if not file_path or not key or not state.snapshot then
         return nil
     end
+    -- The sign of the test follows the edits since the report; the rows of the snapshot do not.
+    local current = info.node.id and require("poly-test.report").sign_line(file_path, info.node.id)
+    if current ~= nil then
+        return current
+    end
     local qualified = state.snapshot.qualified_positions and state.snapshot.qualified_positions[file_path]
     local line = qualified and qualified[info.container_node.name .. "#" .. key]
     if line == nil then
@@ -955,6 +993,17 @@ local function focus_source(file, line)
 end
 
 ---@param is_debug boolean|nil
+--- Start a rerun from the view. A run that does not start (a guard, a dismissed picker) gives no report, so the
+--- "running" marks of the view go then.
+---@param context poly_test.Context
+local function start_rerun(context)
+    async.run(function()
+        if not require("poly-test.run").run(context) then
+            vim.schedule(M.clear_running)
+        end
+    end)
+end
+
 local function action_rerun(is_debug)
     local info = get_cursor_node()
     if not info then
@@ -977,12 +1026,19 @@ local function action_rerun(is_debug)
         end
         vim.api.nvim_set_current_win(win)
         vim.cmd("edit " .. vim.fn.fnameescape(file_path))
-        async.run(function()
-            require("poly-test.run").run({
-                test_type = test_types.FILE_TESTS,
-                is_debug = is_debug,
-            })
-        end)
+        -- A language may run the class at the cursor (Java runs the @Nested class there): put the cursor on the
+        -- first test of this container, not where it was in the source window.
+        for _, mem in ipairs(container.members) do
+            local line = member_line({ type = "member", node = mem, container_node = container })
+            if line ~= nil then
+                vim.api.nvim_win_set_cursor(0, { line + 1, 0 })
+                break
+            end
+        end
+        start_rerun({
+            test_type = test_types.FILE_TESTS,
+            is_debug = is_debug,
+        })
         local ids = {}
         for _, mem in ipairs(container.members) do
             ids[mem.id] = true
@@ -1011,12 +1067,10 @@ local function action_rerun(is_debug)
         vim.api.nvim_set_current_win(win)
         vim.cmd("edit " .. vim.fn.fnameescape(file_path))
         vim.api.nvim_win_set_cursor(0, { line + 1, 0 })
-        async.run(function()
-            require("poly-test.run").run({
-                test_type = test_types.CURRENT_TEST,
-                is_debug = is_debug,
-            })
-        end)
+        start_rerun({
+            test_type = test_types.CURRENT_TEST,
+            is_debug = is_debug,
+        })
         state.running = { [info.node.id] = true }
         refresh()
     elseif info.type == "container" then
@@ -1034,13 +1088,12 @@ local function action_rerun(is_debug)
         vim.api.nvim_set_current_win(win)
         vim.cmd("edit " .. vim.fn.fnameescape(first_container.file_path))
         local group_name = info.node.full_path
-        async.run(function()
-            require("poly-test.run").run({
-                test_type = test_types.ALL_DIR_TESTS,
-                is_debug = is_debug,
-                package_name = group_name,
-            })
-        end)
+        start_rerun({
+            test_type = test_types.ALL_DIR_TESTS,
+            is_debug = is_debug,
+            package_name = group_name, -- Java runs the package
+            dir = group_folder(info.node), -- the other languages run the folder of all files of the group
+        })
         local ids = {}
         collect_member_ids(info.node, ids)
         state.running = ids

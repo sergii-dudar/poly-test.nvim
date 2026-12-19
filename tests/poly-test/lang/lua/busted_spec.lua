@@ -1,4 +1,5 @@
 local helper = require("reef.spec_helper")
+local support = require("poly-test.support")
 
 describe("poly-test.lang.lua.busted", function()
     local busted
@@ -54,5 +55,27 @@ describe("poly-test.lang.lua.busted", function()
         -- then
         assert.are.equal("/home/me/dbg/extension", first)
         assert.are.equal("/home/me/other/extension", second)
+    end)
+
+    it("runs a toggle of the last test in the project of that test, not of the current buffer", function()
+        -- given: the last test is in /p1; the current buffer is in another project
+        vim.g = vim.g or {}
+        vim.fn.executable = function(bin)
+            return bin == "busted" and 1 or 0
+        end
+        vim.fn.exepath = function(bin)
+            return "/usr/bin/" .. bin
+        end
+        support.local_value(busted, "state").last =
+            { kind = "single", spec_paths = { "/p1/spec/a_spec.lua" }, filter = "adds", project_root = "/p1" }
+        local resolve_cmd = support.local_value(busted, "resolve_cmd")
+        local report_dir_for = support.local_value(busted, "report_dir_for")
+
+        -- when
+        local cmd, report_dir = resolve_cmd({ test_type = require("poly-test.test-type").TOGGLE_LAST_DEBUG })
+
+        -- then
+        assert.are.equal(report_dir_for("/p1"), report_dir)
+        assert.matches("^cd '?/p1'? ", cmd[3])
     end)
 end)

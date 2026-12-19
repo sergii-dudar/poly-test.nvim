@@ -237,6 +237,43 @@ describe("poly-test.report", function()
         helper.clear_stub_modules({ "reef.buffer" })
     end)
 
+    it("gives the current line of a test from its sign, which follows the edits since the report", function()
+        -- given
+        results_by_filetype.toy = { ["Calc#a"] = { status = "passed" } }
+        report.process("/r", "toy", nil, test_types.FILE_TESTS)
+        state.buffer_names[10] = "/repo/Calc.toy"
+        vim.api.nvim_buf_get_extmark_by_id = function()
+            return { 7, 0 } -- lines were added above the test
+        end
+
+        -- then
+        assert.are.equal(7, report.sign_line("/repo/Calc.toy", "Calc#a"))
+        assert.is_nil(report.sign_line("/repo/Calc.toy", "Calc#unknown"))
+        assert.is_nil(report.sign_line("/repo/Other.toy", "Calc#a"))
+    end)
+
+    it("opens Trouble only for failures of the language of the run", function()
+        -- given: an older run of another language has a failure
+        vim.fn.exists = function()
+            return 2
+        end
+        results_by_filetype.toy = { ["Calc#a"] = { status = "failed", errors = { { message = "boom" } } } }
+        report.process("/r", "toy", nil, test_types.FILE_TESTS)
+        local trouble_commands = function()
+            return vim.tbl_filter(function(c)
+                return type(c) == "string" and c:match("^Trouble") ~= nil
+            end, state.commands)
+        end
+        assert.are.equal(1, #trouble_commands())
+
+        -- when: a green run of another language
+        results_by_filetype.toy2 = { ["spec#b"] = { status = "passed" } }
+        report.process("/r2", "toy2", nil, test_types.FILE_TESTS)
+
+        -- then
+        assert.are.equal(1, #trouble_commands())
+    end)
+
     it("skips a sign past the end of the buffer and finishes the report", function()
         -- given: the file got shorter than the position of `b`
         line_counts[10] = 2

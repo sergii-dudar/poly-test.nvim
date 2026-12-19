@@ -85,8 +85,9 @@ end
 ---@param file_attr string|nil  testcase[file] attr (may be empty)
 ---@param module_path string|nil  dotted module path (classname minus class segment)
 ---@return string  absolute file path (or empty string if unresolvable)
-local function resolve_file(file_attr, module_path)
-    local root = project_root()
+local function resolve_file(file_attr, module_path, run_root)
+    -- The project root of the run (written by the runner next to the report), else of the current buffer.
+    local root = run_root or project_root()
 
     -- 1) Honour explicit `file=` attr if present.
     if file_attr and file_attr ~= "" then
@@ -236,6 +237,8 @@ end
 function M.parse_file(filepath, report_dir)
     local results = {}
     log.debug("parsing: " .. filepath)
+    local run_root = report_dir and file.read_file(report_dir .. "/.project-root")
+    run_root = run_root and run_root ~= "" and vim.trim(run_root) or nil
     local content = file.read_file(filepath)
     if not content or content == "" then
         return results
@@ -271,12 +274,12 @@ function M.parse_file(filepath, report_dir)
                         -- strip ".ClassName" (or ".ClassName.Sub") suffix
                         module_path = classname:sub(1, #classname - #class_name - 1)
                     end
-                    local abs_file = resolve_file(file_attr, module_path)
+                    local abs_file = resolve_file(file_attr, module_path, run_root)
                     -- A collection error (e.g. a bad import): pytest writes the module as the name, with no classname
                     -- and no file. Record it as a failed result of the module file, not "no results".
                     local collection_error = false
                     if abs_file == "" and classname == "" and (tc.error or tc.failure) then
-                        abs_file = resolve_file("", attr.name or "")
+                        abs_file = resolve_file("", attr.name or "", run_root)
                         collection_error = abs_file ~= ""
                     end
                     if abs_file ~= "" then

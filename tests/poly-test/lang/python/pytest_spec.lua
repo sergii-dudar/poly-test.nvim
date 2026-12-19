@@ -1,4 +1,5 @@
 local helper = require("reef.spec_helper")
+local support = require("poly-test.support")
 
 describe("poly-test.lang.python.pytest", function()
     local pytest
@@ -31,5 +32,36 @@ describe("poly-test.lang.python.pytest", function()
             -- then
             assert.are.equal("/home/me/.venvs/app/bin/python", python)
         end
+    end)
+
+    it("gives the project root of the last test while a toggle of it builds", function()
+        -- given: the last test is in /p1
+        support.local_value(pytest, "state").last = { paths = { "/p1/tests/test_a.py" }, root = "/p1" }
+        local with_toggle_root = support.local_value(pytest, "with_toggle_root")
+        local toggle = require("poly-test.test-type").TOGGLE_LAST_DEBUG
+
+        -- when
+        local during = with_toggle_root({ test_type = toggle }, function()
+            return pytest.project_root()
+        end)
+        local other = with_toggle_root({ test_type = require("poly-test.test-type").FILE_TESTS }, function()
+            return pytest.project_root()
+        end)
+
+        -- then
+        assert.are.equal("/p1", during)
+        assert.are_not.equal("/p1", other)
+        assert.are_not.equal("/p1", pytest.project_root())
+    end)
+
+    it("runs the folder of a tree view group (context.dir) for a directory run", function()
+        -- when
+        local selection = support.local_value(pytest, "resolve_test_paths")({
+            test_type = require("poly-test.test-type").ALL_DIR_TESTS,
+            dir = "/p/tests/unit",
+        }, {})
+
+        -- then
+        assert.are.same({ "/p/tests/unit" }, selection)
     end)
 end)

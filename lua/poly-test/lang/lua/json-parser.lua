@@ -11,6 +11,22 @@ local log = require("reef.log").new({
 
 local M = {}
 
+--- The line of the spec file in a failure: busted writes "<file>:<line>: <message>", and the traceback has it too.
+---@param file string absolute path of the spec file
+---@param message string|nil
+---@param trace string|nil
+---@return integer|nil
+local function error_line(file, message, trace)
+    local base = vim.fn.fnamemodify(file, ":t")
+    for _, text in ipairs({ message or "", trace or "" }) do
+        local lnum = text:match(vim.pesc(file) .. ":(%d+)") or text:match(vim.pesc(base) .. ":(%d+)")
+        if lnum then
+            return tonumber(lnum)
+        end
+    end
+    return nil
+end
+
 local function safe_decode(line)
     if not line or line == "" then
         return nil
@@ -59,7 +75,12 @@ function M.parse_results(dirs)
 
                     local errors = nil
                     if status == "failed" then
-                        errors = { { message = (entry.message ~= "" and entry.message) or "test failed" } }
+                        errors = {
+                            {
+                                message = (entry.message ~= "" and entry.message) or "test failed",
+                                line = error_line(file, entry.message, entry.trace),
+                            },
+                        }
                     end
 
                     local invocation = {

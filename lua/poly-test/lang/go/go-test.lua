@@ -1,6 +1,6 @@
 -- Go test runner: builds `go test -json` commands for each test_types.
 --
--- REQUIRED DEPENDENCIES (see lua/modules/go/GO_TESTS.md for details):
+-- REQUIRED DEPENDENCIES (see docs/go.md for details):
 --   * go              the Go toolchain (built-in `go test -json` for streamed events)
 --   * delve (dlv)     DAP adapter, for <leader>td test debug
 --                     `go install github.com/go-delve/delve/cmd/dlv@latest`
@@ -412,7 +412,9 @@ local state = {}
 ---@return string|string[]|nil report_dir
 local function resolve_cmd(context)
     local t = context.test_type
-    local module_root = go_module_root()
+    -- A toggle of the last test runs in the module of that test, not in the module of the current buffer.
+    local module_root = (t == test_types.TOGGLE_LAST_DEBUG and state.last and state.last.module_root)
+        or go_module_root()
     if not module_root then
         vim.notify("Go test runner: not inside a Go module", vim.log.levels.WARN)
         return nil, nil
@@ -434,7 +436,7 @@ local function resolve_cmd(context)
     end
 
     if t == test_types.ALL_DIR_TESTS then
-        local pkg_dir = current_package_dir()
+        local pkg_dir = context.dir or current_package_dir()
         if not pkg_dir then
             vim.notify("Could not resolve current Go package", vim.log.levels.WARN)
             return nil, nil
@@ -465,6 +467,8 @@ local function resolve_cmd(context)
             run_regex = run_regex,
             bench_regex = bench_regex,
             test_type = t,
+            module_root = module_root,
+            pkg_dir = pkg_dir,
         }
         return build_shell_cmd({
             module_root = module_root,
@@ -491,6 +495,8 @@ local function resolve_cmd(context)
             bench_regex = bench_regex,
             fn = fn,
             test_type = t,
+            module_root = module_root,
+            pkg_dir = pkg_dir,
         }
         return build_shell_cmd({
             module_root = module_root,
@@ -538,7 +544,13 @@ function M.dap_launch_test(context)
     end
 
     local t = context.test_type
-    local pkg_dir, module_root = current_package_dir()
+    local pkg_dir, module_root
+    if t == test_types.TOGGLE_LAST_DEBUG and state.last and state.last.pkg_dir then
+        -- A toggle of the last test debugs the package of that test, not the package of the current buffer.
+        pkg_dir, module_root = state.last.pkg_dir, state.last.module_root
+    else
+        pkg_dir, module_root = current_package_dir()
+    end
     if not pkg_dir or not module_root then
         vim.notify("Not inside a Go module", vim.log.levels.WARN)
         return
@@ -580,6 +592,8 @@ function M.dap_launch_test(context)
     state.last.bench_regex = bench_regex
     state.last.pkg_pattern = rel_pkg_pattern(pkg_dir, module_root)
     state.last.fn = fn_label
+    state.last.module_root = module_root
+    state.last.pkg_dir = pkg_dir
 
     local dap_args = {}
     if run_regex then

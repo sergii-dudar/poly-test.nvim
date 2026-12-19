@@ -86,6 +86,7 @@ describe("poly-test", function()
             assert.are.equal("Run Current Test", key("<leader>tt").opts.desc)
             assert.are.equal("Debug Current Test", key("<leader>td").opts.desc)
             assert.are.equal("Toggle Debug of Last Test Cmd", key("<leader>tD").opts.desc)
+            assert.are.equal("Debug File Tests", key("<leader>tF").opts.desc)
             assert.are.equal("Re-Run Last", key("<leader>tl").opts.desc)
             assert.are.equal("Tests diagnostics picker", key("<leader>txd").opts.desc)
             for _, k in ipairs(state.keymaps) do
@@ -259,7 +260,7 @@ describe("poly-test", function()
             vim.bo.filetype = "help"
         end)
 
-        it("warns once for each report action and calls nothing", function()
+        it("warns once for each report action and calls nothing, but hides the output from any buffer", function()
             -- when
             poly.show_output()
             poly.load_report()
@@ -279,7 +280,7 @@ describe("poly-test", function()
                 "poly-test: trouble diagnostics not supported for filetype: help",
                 "poly-test: diagnostics picker not supported for filetype: help",
             }, messages)
-            assert.are.same({}, calls)
+            assert.are.same({ "hide_test_output" }, calls)
             assert.are.same({}, state.commands)
         end)
     end)
@@ -315,12 +316,13 @@ describe("poly-test", function()
     it("opens the diagnostics picker filtered on the diagnostic source of the language", function()
         -- given
         local opts
-        _G.Snacks =
-            { picker = {
+        _G.Snacks = {
+            picker = {
                 diagnostics = function(o)
                     opts = o
                 end,
-            } }
+            },
+        }
 
         -- when
         poly.diagnostics()

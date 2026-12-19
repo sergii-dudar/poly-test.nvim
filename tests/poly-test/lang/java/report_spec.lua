@@ -195,38 +195,46 @@ describe("poly-test.lang.java.report", function()
         assert.are.equal("/repo/service/src/test/java/com/acme/NewTest.java", found)
         assert.are.equal(2, walk_calls)
 
-        -- and: a genuinely missing class triggers one rebuild, not one per lookup
-        java_common.java_class_to_proj_path = function()
-            return nil
-        end
+        -- and: a genuinely missing class triggers one rebuild of the report project index and one build of the
+        -- workspace index (the fallback), not one walk per lookup
         assert.is_nil(java_lang.id_to_file("com.acme.GhostTest", "/repo/service/target/junit-report"))
         assert.is_nil(java_lang.id_to_file("com.acme.GhostTest", "/repo/service/target/junit-report"))
-        assert.are.equal(3, walk_calls)
+        assert.are.equal(4, walk_calls)
     end)
 
-    it("falls back to java_class_to_proj_path when the report project index has no match", function()
+    it("falls back to the class index of the workspace when the report project index has no match", function()
+        -- given: the report dir is in a module, the class is in another module of the workspace (Neovim's cwd)
+        vim.fs.dir = function(root)
+            walk_calls = walk_calls + 1
+            local entries = root == "/workspace" and { { "other/src/test/java/com/acme/MissingTest.java", "file" } }
+                or {}
+            local i = 0
+            return function()
+                i = i + 1
+                local e = entries[i]
+                if e then
+                    return e[1], e[2]
+                end
+            end
+        end
+
+        -- when
+        local file = java_lang.id_to_file("com.acme.MissingTest", "/workspace/service/target/junit-report")
+
+        -- then
+        assert.are.equal("/workspace/other/src/test/java/com/acme/MissingTest.java", file)
+    end)
+
+    it("does not walk the workspace again when it is the report project", function()
         -- given
         walk_entries = {}
 
         -- when
-        local file = java_lang.id_to_file("com.acme.MissingTest", "/repo/service/target/junit-report")
+        local file = java_lang.id_to_file("com.acme.MissingTest", "/workspace/target/junit-report")
 
         -- then
-        assert.are.equal("/fallback/com/acme/MissingTest.java", file)
-    end)
-
-    it("takes the first match when the fallback glob returns several newline-joined paths", function()
-        -- given
-        walk_entries = {}
-        java_common.java_class_to_proj_path = function()
-            return "/a/src/test/java/com/acme/DupTest.java\n/b/src/test/java/com/acme/DupTest.java"
-        end
-
-        -- when
-        local file = java_lang.id_to_file("com.acme.DupTest", "/repo/service/target/junit-report")
-
-        -- then
-        assert.are.equal("/a/src/test/java/com/acme/DupTest.java", file)
+        assert.is_nil(file)
+        assert.are.equal(1, walk_calls)
     end)
 
     it("extracts the error line for a nested class from the outer source file frame", function()

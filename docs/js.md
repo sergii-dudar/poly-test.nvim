@@ -23,7 +23,8 @@ results with treesitter-discovered source positions.
   (jest expands parameters at runtime, so this runs the whole `.each` block,
   not a single iteration)
 - `<leader>tl` — re-run last
-- `<leader>tD` — toggle last between debug / non-debug
+- `<leader>tD` — toggle last between debug / non-debug (in the project of the last test, also from a buffer
+  of another project or language)
 - `<leader>to/tO/tL/tv/txx/txd` — show/hide/load output, tree view, Trouble, picker
 
 After a run finishes, pass/fail signs appear at each `test`/`it` line plus an

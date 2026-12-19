@@ -452,16 +452,83 @@ describe("poly-test.lang.java.junit", function()
         )
     end)
 
-    it("warns with the given value when set_param_num gets no number", function()
+    it("takes the newest version of an agent glob, in version order and not text order", function()
+        -- given
+        local base = "/m2/net/bytebuddy/byte-buddy-agent/"
+        vim.fn.glob = function(pattern, _, list)
+            if list and pattern:match("byte%-buddy") then
+                return { base .. "1.9.0/a-1.9.0.jar", base .. "1.14.12/a-1.14.12.jar", base .. "1.10.2/a-1.10.2.jar" }
+            end
+            return list and { pattern } or ""
+        end
+        vim.fn.filereadable = function()
+            return 1
+        end
+
+        -- when
+        local result = junit.build_run_test_cmd({ test_type = test_types.ALL_TESTS })
+
+        -- then
+        assert.is_truthy(vim.tbl_contains(result.cmd, "-javaagent:" .. base .. "1.14.12/a-1.14.12.jar"))
+    end)
+
+    it("loads the JMockit agent before byte-buddy when both jars are present", function()
+        -- given
+        vim.fn.glob = function(pattern, _, list)
+            if list and pattern:match("byte%-buddy") then
+                return { "/m2/net/bytebuddy/byte-buddy-agent/1.14.12/byte-buddy-agent-1.14.12.jar" }
+            end
+            return list and { pattern } or ""
+        end
+        vim.fn.filereadable = function()
+            return 1
+        end
+
+        -- when
+        local result = junit.build_run_test_cmd({ test_type = test_types.ALL_TESTS })
+
+        -- then
+        local agents = vim.tbl_filter(function(arg)
+            return arg:match("^%-javaagent:") ~= nil
+        end, result.cmd)
+        assert.are.equal(2, #agents)
+        assert.matches("jmockit%.jar$", agents[1])
+        assert.matches("byte%-buddy%-agent", agents[2])
+    end)
+
+    it("pre-fills the prompt of a parametrized run with the number of :PolyTest param_num", function()
+        -- given
+        local default_shown
+        helper.stub_module("poly-test.async", {
+            input = function(_, default)
+                default_shown = default
+                return default
+            end,
+        })
+        junit = helper.reload("poly-test.lang.java.junit")
+        current_method = { fsignature = "com.acme.FooTest#adds(int)" }
+        junit.set_param_num(3)
+
+        -- when
+        local result = junit.build_run_test_cmd({ test_type = test_types.CURRENT_PARAMETRIZED_NUM_TEST })
+
+        -- then
+        assert.are.equal("3", default_shown)
+        assert.is_truthy(vim.tbl_contains(result.cmd, "--select-iteration=method:com.acme.FooTest#adds(int)[2]"))
+    end)
+
+    it("warns with the given value when set_param_num gets no number of 1 or more", function()
         -- when
         junit.set_param_num(4)
         junit.set_param_num("x")
+        junit.set_param_num(0)
 
         -- then
         local warnings = vim.tbl_filter(function(n)
             return n.level == vim.log.levels.WARN
         end, vim._test_state.notifications)
-        assert.are.equal(1, #warnings)
-        assert.are.equal("param_num expects a number, got: x", warnings[1].message)
+        assert.are.equal(2, #warnings)
+        assert.are.equal("param_num expects a number of 1 or more, got: x", warnings[1].message)
+        assert.are.equal("param_num expects a number of 1 or more, got: 0", warnings[2].message)
     end)
 end)

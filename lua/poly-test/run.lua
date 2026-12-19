@@ -175,18 +175,58 @@ local function passes(fn, context, default_msg)
     return true
 end
 
+--- The place of the key press: window, buffer and cursor.
+---@return { win: integer, buf: integer, cursor: integer[] }
+local function key_press_place()
+    return {
+        win = vim.api.nvim_get_current_win(),
+        buf = vim.api.nvim_get_current_buf(),
+        cursor = vim.api.nvim_win_get_cursor(0),
+    }
+end
+
+--- Go back to the place of the key press when the user moved during the prepare hooks (prompts, a build): the
+--- language builds the command from the current buffer and cursor. A jumplist entry is set first, so <C-o> returns to
+--- the place the user moved to (in the same window).
+---@param place { win: integer, buf: integer, cursor: integer[] }
+local function return_to_key_press(place)
+    if not vim.api.nvim_win_is_valid(place.win) or not vim.api.nvim_buf_is_valid(place.buf) then
+        return
+    end
+    local moved = vim.api.nvim_get_current_win() ~= place.win
+        or vim.api.nvim_win_get_buf(place.win) ~= place.buf
+        or not vim.deep_equal(vim.api.nvim_win_get_cursor(place.win), place.cursor)
+    if not moved then
+        return
+    end
+    vim.cmd("normal! m'")
+    vim.api.nvim_set_current_win(place.win)
+    if vim.api.nvim_win_get_buf(place.win) ~= place.buf then
+        vim.api.nvim_win_set_buf(place.win, place.buf)
+    end
+    local line = math.min(place.cursor[1], vim.api.nvim_buf_line_count(place.buf))
+    pcall(vim.api.nvim_win_set_cursor, place.win, { line, place.cursor[2] })
+end
+
 --- Start a test run of the current buffer. Must run inside a nio task (languages open pickers and prompts).
 ---@param context poly_test.Context
+---@return boolean started a run started that will give a report; false when nothing runs (no language, a guard, a
+---dismissed picker, a failed prepare hook, an abort command) or a direct DAP launch of the language returned false
 function M.run(context)
+    local place = key_press_place()
     local filetype = vim.bo.filetype
+    -- A toggle (or rerun) of the last test belongs to the language of the last run, not to the current buffer.
+    if context.test_type == test_types.TOGGLE_LAST_DEBUG and last_run then
+        filetype = last_run.filetype
+    end
     local language = lang.for_filetype(filetype)
     if not language then
         vim.notify("poly-test: test runner is not configured for: " .. tostring(filetype), vim.log.levels.WARN)
-        return
+        return false
     end
     -- Guard against a run/test mix-up before any (possibly async) prompts.
     if language.can_test and not passes(language.can_test, context, "Blocked: wrong test context") then
-        return
+        return false
     end
     context.report_scope = test_run_scope(context)
     local data = { test_type = context.test_type, is_debug = context.is_debug == true, filetype = filetype }
@@ -199,13 +239,17 @@ function M.run(context)
     -- Languages can pre-populate context fields that require async prompts (e.g. multi-select);
     -- the user can add a hook (`languages.<id>.prepare`, e.g. a build before a Java run).
     if language.prepare_test_context and not passes(language.prepare_test_context, context) then
-        return
+        return false
     end
     local opts = require("poly-test.config").lang(language.id) or {}
     if opts.prepare and not passes(opts.prepare, context) then
-        return
+        return false
     end
     fire("PolyTestStart", data)
+    -- A toggle of the last test does not depend on the cursor; the other test types do.
+    if context.test_type ~= test_types.TOGGLE_LAST_DEBUG then
+        return_to_key_press(place)
+    end
 
     -- A debug-test session launched directly via dap.run (no overseer task) is not ended
     -- by the dispose above, so a debug -> regular toggle/rerun would leave it dangling, and
@@ -227,9 +271,9 @@ function M.run(context)
             -- No overseer task gets the `env` hook here (task_spec): the language puts it in its DAP config.
             local env = opts.env and opts.env(context)
             context.env = type(env) == "table" and not vim.tbl_isempty(env) and env or nil
-            language.dap_launch_test(context)
+            local launched = language.dap_launch_test(context) ~= false
             last_run = { language_id = language.id, filetype = filetype, is_debug = true, task = nil }
-            return
+            return launched
         end
     end
 
@@ -246,6 +290,8 @@ function M.run(context)
     if not context.is_debug then
         M.open_output({ enter = false })
     end
+    -- An abort command ({ "echo", "<reason>" }) runs, but it gives no report.
+    return not is_abort_cmd(test_cmd.cmd)
 end
 
 --- Rerun the last test: restart its Overseer task (the same command, no prompt, no prepare hook), or launch the

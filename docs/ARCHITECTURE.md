@@ -134,7 +134,7 @@ result is `failed` if any invocation failed. Nested classes keep the `$`:
    class, so not declared in this file) still gets its diagnostics, anchored to the class
    line with the member name prefixed — otherwise the failure would be invisible in the
    source and in Trouble.
-6. Close the Overseer output, open Trouble if **any accumulated** result failed, stop the
+6. Close the Overseer output, open Trouble if an accumulated result **of this language** failed, stop the
    spinner with the current run's counts, `report-view.refresh_if_open(snapshot)`.
 
 The options `load_buffers` / `load_only_buffers_with_error` decide whether buffers are
@@ -233,11 +233,11 @@ re-render, so failed-first re-sorting doesn't move the cursor to another test.
 
 | Key | Action |
 |---|---|
-| `<CR>` / `o` / `gd` | Go to source (member → its line, via the id's member key) |
+| `<CR>` / `o` / `gd` | Go to source (member → its line: the current line of its result sign, `report.sign_line()`, which follows the edits since the report; else the line of the report) |
 | `O` | Show test output |
 | `<leader>O` | Full Overseer task list (`run.open_output()`) |
 | `V` | Toggle auto-open of the view after a run (the `view_on_finish` key) |
-| `r` / `R` | Re-run / debug at cursor level (member → `CURRENT_TEST`, container → `FILE_TESTS`, group → `ALL_DIR_TESTS` with `package_name`) |
+| `r` / `R` | Re-run / debug at cursor level (member → `CURRENT_TEST` with the cursor on the test, container → `FILE_TESTS` with the cursor on its first test, so Java runs that `@Nested` class; group → `ALL_DIR_TESTS` with `package_name` for Java and `dir`, the common folder of the files of the group, for the other languages) |
 | `<Tab>` / middle mouse | Toggle fold |
 | `<leader>G` | Full refresh from the core's live state |
 | `]d` / `[d` | Next / previous failed member (visible lines only) |
@@ -263,7 +263,8 @@ report knows nothing about falls through to the last run. Both go through `revea
 
 `action_rerun()` sets `state.running` (set of member ids) and re-renders with the running
 icon bubbling up to container/group. Cleared by `refresh_if_open()` (results arrived),
-`clear_running()` (no report / canceled / processing error) and `action_full_refresh()`.
+`clear_running()` (no report / canceled / processing error / a rerun that did not start) and
+`action_full_refresh()`.
 
 **Run in flight.** The core tracks the running Overseer task: the components call
 `run_started(task.id, filetype)` from `on_start` and pass `task.id` to `process()` / `cancel()`,
@@ -341,9 +342,12 @@ method of the same name share one line (last treesitter capture wins).
 
 ## Run layer (`lua/poly-test/run.lua`)
 
-`run.run(context)` runs inside a nio task (languages open pickers and prompts):
+`run.run(context)` runs inside a nio task (languages open pickers and prompts). It returns `true` when a run
+started that will give a report (`false`: no language, a guard, a dismissed picker, a failed prepare hook, an abort
+command); a rerun from the tree view drops its running marks on `false`.
 
-1. The language of `vim.bo.filetype` (`lang.for_filetype`); none → WARN and stop.
+1. The language of `vim.bo.filetype` (`lang.for_filetype`); a toggle of the last test (`TOGGLE_LAST_DEBUG`) uses
+   the language of the last run. None → WARN and stop.
 2. `language.can_test(context)` (guard before any prompt, e.g. "Cursor is in main method, not in a test").
 3. `context.report_scope` from the buffer (see Run scope).
 4. `User PolyTestPrepare`, then the plugin disposes its own previous test task (a DAP session of a running task
@@ -351,7 +355,9 @@ method of the same name share one line (last treesitter capture wins).
    the first yield, and a later dispose would wipe them.
 5. `language.prepare_test_context(context)` (pickers, e.g. the module picker), then the user hook
    `languages.<id>.prepare`. A failure stops the run (its message is a WARN).
-6. `User PolyTestStart`.
+6. `User PolyTestStart`. Then, when the user moved during the prompts (a build), the window goes back to the
+   buffer and cursor of the key press (a jumplist entry first, so `<C-o>` returns), because the language builds
+   the command from them. Not for a toggle of the last test.
 7. A live DAP session is ended and dap-ui is closed (a direct DAP launch has no task to dispose).
 8. Debug with `language.dap_launch_test`: a direct DAP launch, no task; `context.env` is the result of the `env`
    hook of the language options. Otherwise `task_spec()` + `overseer.new_task()` + `start()`, and the task list
@@ -382,6 +388,7 @@ The report side is the former `LangAdapter` (above). The run side:
 | `id`, `filetypes` | lookup (`lang.BUILTIN` lists the built-in ones without loading them) |
 | `build_run_test_cmd(context)` | `poly_test.TestCmd` = `{ cmd, report_dir?, cwd?, scope? }` |
 | `prepare_test_context(context)?` | async prompts before the task; `false, msg` stops the run |
+| `context.dir` | `ALL_DIR_TESTS` of a tree view group: the folder to run (else the folder of the current buffer) |
 | `dap_launch_test(context)?` | direct DAP launch of a debug run; puts `context.env` in the DAP config |
 | `dap_output_attacher?` | `{ name, match(line), attach(target) }` for a debug task (Java JDWP, C# testhost) |
 | `can_test(context)?` | guard before any prompt |

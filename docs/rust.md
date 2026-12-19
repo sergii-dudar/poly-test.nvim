@@ -38,12 +38,12 @@ integration aborts with a clear install message instead of silently falling back
    - For `ALL_DIR_TESTS`: derives current package from `cargo metadata`, runs
      `cargo nextest run -p <pkg>`.
    - For `ALL_*` / `SELECTED_MODULES_TESTS`: enumerates workspace members from
-     `cargo metadata`, runs nextest per package or `--workspace`.
+     `cargo metadata`, runs one nextest for the selected packages (`-p a -p b`) or `--workspace`.
 
 2. **JUnit XML emission** is injected non-intrusively via:
    ```bash
    cargo nextest run \
-     --tool-config-file copilot-cli:~/.cache/nvim/poly-test/nextest.toml ...
+     --tool-config-file poly-test:~/.cache/nvim/poly-test/nextest.toml ...
    ```
    The tool-config file (auto-created) sets `[profile.default.junit] path = "junit.xml"`.
    `--tool-config-file` *composes* with the user's `.config/nextest.toml` (user
@@ -55,16 +55,23 @@ integration aborts with a clear install message instead of silently falling back
    feeds results into the generic `lua/poly-test/report/` core.
 
 4. **Test ID format**: `<binary_id>::<module_path>#<fn_name>`
-   - `binary_id` = `<crate>` for lib, `<crate>$<name>` for `src/bin/<name>.rs`,
-     `<crate>::<name>` for `tests/<name>.rs`
+   - `binary_id` as cargo-nextest names it, with the package name as in `Cargo.toml` (`-` kept): `<package>` for
+     a lib (also `cdylib`, `proc-macro`, ...), `<package>::bin/<name>` for a bin (also `src/main.rs`),
+     `<package>::<name>` for `tests/<name>.rs`, `<package>::bench/<name>` and `<package>::example/<name>`
    - File resolution uses a workspace index built from `cargo metadata` +
      treesitter, cached per session.
 
 5. **Debug** (`<leader>td`): bypasses overseer entirely.
-   - `cargo test --no-run --message-format=json` to compile + locate test binary.
+   - `cargo test --no-run --message-format=json` to compile + locate test binary. The build does not block
+     Neovim (it waits inside a nio task), and the test binary runs in the package folder (`args.cwd` of the
+     rust-analyzer runnable), as `cargo test` runs it.
    - `dap.run({ type = "codelldb", program = <test-bin>, args = { '-E', 'test(=...)' } })`
    - Note: debug runs **do not refresh marks** (the test binary doesn't write
      JUnit XML — only nextest does). Use `<leader>tt` non-debug to refresh.
+
+Runnables of rust-analyzer: a doctest runnable (`cargo test --doc`) is never selected, because nextest does not
+run doctests. For an `#[ignore]` test, rust-analyzer adds `--include-ignored`, which becomes nextest's
+`--run-ignored all` (`--ignored` becomes `--run-ignored only`).
 
 ## Limitations
 

@@ -1,6 +1,6 @@
 -- Rust test runner: builds `cargo nextest run` commands for each test_types.
 --
--- REQUIRED DEPENDENCIES (see lua/modules/rust/RUST_TESTS.md for details):
+-- REQUIRED DEPENDENCIES (see docs/rust.md for details):
 --   * cargo-nextest    `cargo install cargo-nextest --locked`
 --   * rust-analyzer    LSP, for experimental/runnables (test discovery at cursor)
 --   * codelldb         DAP adapter, for <leader>td test debug
@@ -32,7 +32,7 @@ local M = {}
 
 local NEXTEST_TOOL_CONFIG_DIR = vim.fn.stdpath("cache") .. "/poly-test"
 local NEXTEST_TOOL_CONFIG_PATH = NEXTEST_TOOL_CONFIG_DIR .. "/nextest.toml"
-local NEXTEST_TOOL_ID = "copilot-cli"
+local NEXTEST_TOOL_ID = "poly-test"
 
 local _nextest_available
 --- Detect whether `cargo nextest` is installed and usable.
@@ -187,7 +187,15 @@ end
 ---@return table|nil
 local function pick_runnable(runnables, pred)
     for _, r in ipairs(runnables or {}) do
-        if r.kind == "cargo" and r.args and r.args.cargoArgs and r.args.cargoArgs[1] == "test" and pred(r) then
+        -- A doctest runnable (`cargo test --doc`) is not for nextest, which does not run doctests.
+        if
+            r.kind == "cargo"
+            and r.args
+            and r.args.cargoArgs
+            and r.args.cargoArgs[1] == "test"
+            and not vim.tbl_contains(r.args.cargoArgs, "--doc")
+            and pred(r)
+        then
             return r
         end
     end
@@ -221,12 +229,18 @@ local function runnable_to_nextest_cmd(runnable)
         end
     end
 
-    -- Build positional filter list from executableArgs (test name + --exact).
+    -- Build positional filter list from executableArgs (test name + --exact). The libtest flags for ignored tests
+    -- (rust-analyzer adds --include-ignored for an #[ignore] test) become nextest's --run-ignored.
     local filters = {}
     local exact = false
+    local run_ignored
     for _, a in ipairs(exe_args) do
         if a == "--exact" then
             exact = true
+        elseif a == "--include-ignored" then
+            run_ignored = "all"
+        elseif a == "--ignored" then
+            run_ignored = "only"
         elseif a:sub(1, 1) ~= "-" then
             table.insert(filters, a)
         end
@@ -242,6 +256,10 @@ local function runnable_to_nextest_cmd(runnable)
 
     for _, a in ipairs(cargo_args_clean) do
         table.insert(cmd, a)
+    end
+    if run_ignored then
+        table.insert(cmd, "--run-ignored")
+        table.insert(cmd, run_ignored)
     end
 
     -- nextest filter syntax: use filterset expressions for exact match.
@@ -456,7 +474,9 @@ local function compile_and_locate_test_binary(runnable)
     local cmd = { "cargo" }
     vim.list_extend(cmd, filtered)
 
-    local sysobj = vim.system(cmd, { cwd = cwd, text = true }):wait()
+    -- Inside a nio task: wait for the build without blocking Neovim (a build can take many seconds).
+    local sysobj = nio_util.system(cmd, { cwd = cwd, text = true })
+    require("nio").scheduler()
     local out = (sysobj and sysobj.stdout) or ""
 
     local binary
@@ -535,7 +555,8 @@ function M.dap_launch_test(context)
                 type = "codelldb",
                 request = "launch",
                 program = binary,
-                cwd = runnable.args.workspaceRoot or vim.fn.getcwd(),
+                -- The package folder (as `cargo test` runs a test binary), not the workspace root.
+                cwd = runnable.args.cwd or runnable.args.workspaceRoot or vim.fn.getcwd(),
                 env = context.env,
                 stopOnEntry = false,
                 args = dap_args,
@@ -549,8 +570,8 @@ end
 
 --------------------------------------------------------------------------------
 
---- Hook invoked from overseer-util.run_test BEFORE the overseer task is built.
---- We're still in the keymap's nio.run() context here, so async prompts work.
+--- Hook invoked by `run.run` (poly-test.run) BEFORE the overseer task is built.
+--- We're still in the nio task of the run here, so async prompts work.
 --- We populate context.selected_packages so the builder doesn't need to prompt.
 ---@param context poly_test.Context
 ---@return boolean ok, string|nil err  (return false to abort the run)
@@ -580,7 +601,7 @@ function M.build_run_test_cmd(context)
         return { cmd = { "echo", "cargo-nextest not installed; aborting." } }
     end
 
-    -- Note: is_debug is handled by overseer-util.run_test calling M.dap_launch_test
+    -- Note: is_debug is handled by run.run calling M.dap_launch_test
     -- directly (we expose dap_launch_test below). This builder is only invoked for
     -- non-debug runs.
     local cmd, report_dir = resolve_cmd(context)

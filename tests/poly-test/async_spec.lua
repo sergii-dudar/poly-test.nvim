@@ -9,14 +9,15 @@ describe("poly-test.async", function()
         helper.reset_vim()
         state = {}
         nio = {
-            wrap = function(fn)
+            -- like nvim-nio: the callback goes to position `argc` (missing arguments stay nil)
+            wrap = function(fn, argc)
                 return function(...)
                     local args = { ... }
                     local result
-                    table.insert(args, function(value)
+                    args[argc] = function(value)
                         result = value
-                    end)
-                    fn(unpack(args))
+                    end
+                    fn(unpack(args, 1, argc))
                     return result
                 end
             end,
@@ -67,6 +68,22 @@ describe("poly-test.async", function()
         -- then
         assert.are.equal("typed value", result)
         assert.are.same({ prompt = "Expression" }, captured)
+    end)
+
+    it("pre-fills the Snacks input with a default value", function()
+        -- given
+        local captured
+        Snacks.input = function(opts, callback)
+            captured = opts
+            callback(opts.default)
+        end
+
+        -- when
+        local result = nio_util.input("Test Number", "3")
+
+        -- then
+        assert.are.equal("3", result)
+        assert.are.same({ prompt = "Test Number", default = "3" }, captured)
     end)
 
     it("returns selected multi-select items from the picker confirm callback", function()

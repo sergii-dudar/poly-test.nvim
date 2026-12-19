@@ -34,7 +34,8 @@ end
 --------------------------------------------------------------------------------
 -- Treesitter discovery
 
-local DESCRIBE_NAMES = { describe = true }
+-- busted block aliases: context, insulate and expose are describe blocks too.
+local DESCRIBE_NAMES = { describe = true, context = true, insulate = true, expose = true }
 local IT_NAMES = { it = true, pending = true, spec = true, test = true }
 
 --- Get the function name of a function_call node.
@@ -218,8 +219,9 @@ local function collect_tests_in_file(file_path, opts)
         if opts and opts.silent == false then
             vim.fn.bufload(bufnr)
         else
-            -- silent load without firing autocmds
-            vim.fn.bufload(bufnr)
+            -- silent load without firing autocmds; the core gives the buffer its filetype when it shows
+            pcall(vim.cmd, "noautocmd call bufload(" .. bufnr .. ")")
+            require("poly-test.report").mark_silent_buffer(bufnr)
         end
         created_buf = true
     end
@@ -242,10 +244,16 @@ local members_by_file = {}
 ---@return { chain: string, line: number }[]
 local function dynamic_groups_for_file(file_path)
     if vim.fn.filereadable(file_path) ~= 1 then
-        return {}
+        return {}, {}
     end
-    local _, _, dynamic_groups = collect_tests_in_file(file_path, { silent = true })
-    return dynamic_groups or {}
+    local tests, _, dynamic_groups = collect_tests_in_file(file_path, { silent = true })
+    -- The literal tests of the file (member encoding: "#" as "%23"): a literal it() next to a dynamic one in the
+    -- same describe block keeps its own result.
+    local literal = {}
+    for _, t in ipairs(tests or {}) do
+        literal[(t.name:gsub("#", "%%23"))] = true
+    end
+    return dynamic_groups or {}, literal
 end
 
 --- Pick the longest describe-chain prefix that matches `member` (encoded form).
@@ -297,7 +305,7 @@ function M.parse_results(dirs)
     members_by_file = {}
 
     for file_path, entries in pairs(by_file) do
-        local dgroups = dynamic_groups_for_file(file_path)
+        local dgroups, literal = dynamic_groups_for_file(file_path)
         -- Sort prefixes by length desc so the most specific match wins.
         table.sort(dgroups, function(a, b)
             return #a.chain > #b.chain
@@ -307,7 +315,7 @@ function M.parse_results(dirs)
         members_by_file[file_path] = file_members
 
         for _, e in ipairs(entries) do
-            local prefix = longest_dynamic_prefix(e.member, dgroups)
+            local prefix = not literal[e.member] and longest_dynamic_prefix(e.member, dgroups) or nil
             if prefix and prefix ~= e.member then
                 -- Parametrized case: aggregate under <file>#<prefix>.
                 local agg_id = file_path .. "#" .. prefix

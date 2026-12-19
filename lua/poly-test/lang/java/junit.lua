@@ -81,6 +81,31 @@ end
 
 local warned_missing_agents = {}
 
+--- Version order of two paths: the number parts compare as numbers ("agent-1.14.jar" comes after "agent-1.9.jar",
+--- which plain text order puts last).
+---@param a string
+---@param b string
+---@return boolean
+local function version_less(a, b)
+    local ia, ib = 1, 1
+    while ia <= #a and ib <= #b do
+        local da, db = a:match("^%d+", ia), b:match("^%d+", ib)
+        if da and db then
+            if tonumber(da) ~= tonumber(db) then
+                return tonumber(da) < tonumber(db)
+            end
+            ia, ib = ia + #da, ib + #db
+        else
+            local ca, cb = a:sub(ia, ia), b:sub(ib, ib)
+            if ca ~= cb then
+                return ca < cb
+            end
+            ia, ib = ia + 1, ib + 1
+        end
+    end
+    return #a - ia < #b - ib
+end
+
 --- Java agents (option `agents`: jar paths or globs, the last match wins = the newest version), resolved per
 --- build. A missing agent jar makes the JVM refuse to start ("Error opening zip file or JAR manifest missing"), so
 --- an entry without a jar is skipped with a one-time warning. Order matters: the order of the option.
@@ -88,8 +113,9 @@ local warned_missing_agents = {}
 local function agent_args()
     local args = {}
     for _, entry in ipairs(java_opts().agents or {}) do
-        -- glob returns sorted, last entry is latest version
+        -- the last match in version order is the latest version
         local matches = vim.fn.glob(expand_path(entry), false, true)
+        table.sort(matches, version_less)
         local jar = matches[#matches]
         if jar and vim.fn.filereadable(jar) == 1 then
             table.insert(args, "-javaagent:" .. jar)
@@ -147,16 +173,17 @@ local state = {
     parametrized_test_num = 0,
 }
 
---- Set the 0-based JUnit iteration index of the parametrized test runs (what `--select-iteration=...[N]` expects);
---- `:PolyTest param_num N` (the former `:ParamTestNum` of the Neovim config).
+--- Set the number of the iteration of the parametrized test runs: 1-based, as the report and the prompt show it (the
+--- prompt of the next run shows it first); `:PolyTest param_num N` (the former `:ParamTestNum` of the Neovim config).
+--- Stored 0-based, as `--select-iteration=...[N]` expects it.
 ---@param num integer|string
 function M.set_param_num(num)
     local value = tonumber(num)
-    if not value then
-        vim.notify("param_num expects a number, got: " .. tostring(num), vim.log.levels.WARN)
+    if not value or value < 1 then
+        vim.notify("param_num expects a number of 1 or more, got: " .. tostring(num), vim.log.levels.WARN)
         return
     end
-    state.parametrized_test_num = value
+    state.parametrized_test_num = value - 1
 end
 
 -- Forward declaration: defined below, after the selector resolvers it depends on.
@@ -258,7 +285,8 @@ local test_selector_resolver = {
             return nil
         end
         -- Prompt is 1-based (what the test report / IDE shows); JUnit iterations are 0-based.
-        local answer = nio_util.input("Test Number")
+        -- pre-filled with the last number (or the one of `:PolyTest param_num`): a repeated run needs only Enter
+        local answer = nio_util.input("Test Number", tostring(state.parametrized_test_num + 1))
         local num = tonumber(answer)
         if not num then
             vim.notify("Parametrized test number required (got: " .. tostring(answer) .. ")", vim.log.levels.WARN)

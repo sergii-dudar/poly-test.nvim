@@ -17,7 +17,9 @@ end
 ---@param abstract_class_fqn string fully qualified name
 ---@return string[] list of fully qualified implementation class names
 function M.jdt_find_implementations_nio(abstract_class_fqn)
-    local jdtls_client = nio.lsp.get_clients({ name = "jdtls" })[1]
+    -- The client of the current buffer first: with several projects open, another jdtls knows other classes.
+    local jdtls_client = nio.lsp.get_clients({ name = "jdtls", bufnr = vim.api.nvim_get_current_buf() })[1]
+        or nio.lsp.get_clients({ name = "jdtls" })[1]
     if not jdtls_client then
         vim.notify("⚠️ JDTLS is not connected to current buffer")
         return {}
@@ -49,17 +51,21 @@ function M.jdt_find_implementations_nio(abstract_class_fqn)
         return {}
     end
 
-    -- 3. Get subtypes (implementations)
-    local sub_err, subtypes = jdtls_client.request.typeHierarchy_subtypes({ item = th_items[1] })
-    if sub_err or not subtypes or vim.tbl_isempty(subtypes) then
-        return {}
-    end
-
-    -- 4. Build FQNs from TypeHierarchyItem (detail = package, name = class)
-    local results = {}
-    for _, item in ipairs(subtypes) do
-        local fqn = item.detail and item.detail ~= "" and (item.detail .. "." .. item.name) or item.name
-        table.insert(results, fqn)
+    -- 3. Get all subtypes (implementations), not only the direct ones: an implementation can extend an abstract
+    -- subclass of the class. FQNs from TypeHierarchyItem (detail = package, name = class).
+    local results, seen, queue = {}, {}, { th_items[1] }
+    while #queue > 0 do
+        local sub_err, subtypes = jdtls_client.request.typeHierarchy_subtypes({ item = table.remove(queue, 1) })
+        if not sub_err and subtypes then
+            for _, item in ipairs(subtypes) do
+                local fqn = item.detail and item.detail ~= "" and (item.detail .. "." .. item.name) or item.name
+                if not seen[fqn] then
+                    seen[fqn] = true
+                    table.insert(results, fqn)
+                    table.insert(queue, item)
+                end
+            end
+        end
     end
     return results
 end

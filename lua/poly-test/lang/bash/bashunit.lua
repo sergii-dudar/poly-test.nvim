@@ -56,7 +56,14 @@ local function find_project_root(start)
 end
 
 ---@return string
+-- The project root of the last test while a toggle of it (`TOGGLE_LAST_DEBUG`) builds its command or debug launch:
+-- the current buffer can belong to another project.
+local toggle_root
+
 function M.project_root()
+    if toggle_root then
+        return toggle_root
+    end
     local file = vim.fn.expand("%:p")
     local start = (file ~= "" and vim.fn.fnamemodify(file, ":h")) or vim.fn.getcwd()
     if _root_cache[start] ~= nil then
@@ -273,7 +280,7 @@ local function resolve_test_selection(context, opts)
     elseif t == test_types.ALL_TESTS or t == test_types.ALL_MODULES_TESTS or t == test_types.SELECTED_MODULES_TESTS then
         return { paths = project_test_dirs() }
     elseif t == test_types.ALL_DIR_TESTS then
-        return { paths = vim.fn.expand("%:p:h") }
+        return { paths = context.dir or vim.fn.expand("%:p:h") }
     elseif t == test_types.FILE_TESTS then
         return { paths = file }
     elseif t == test_types.CURRENT_TEST or t == test_types.CURRENT_PARAMETRIZED_NUM_TEST then
@@ -308,9 +315,22 @@ function M.prepare_test_context(context)
     return true
 end
 
+--- Run `fn(context)`; for a toggle of the last test, `M.project_root()` gives the root of that test meanwhile.
+---@param context poly_test.Context
+---@param fn fun(context: poly_test.Context): any
+local function with_toggle_root(context, fn)
+    toggle_root = context.test_type == test_types.TOGGLE_LAST_DEBUG and state.last and state.last.root or nil
+    local ok, result = pcall(fn, context)
+    toggle_root = nil
+    if not ok then
+        error(result, 0)
+    end
+    return result
+end
+
 ---@param context poly_test.Context
 ---@return poly_test.TestCmd
-function M.build_run_test_cmd(context)
+local function build_run_test_cmd(context)
     if not M.find_bashunit_bin() then
         return abort_no_bashunit()
     end
@@ -321,9 +341,14 @@ function M.build_run_test_cmd(context)
         return { cmd = { "echo", "No previous bash test to rerun" } }
     end
 
-    state.last = { paths = sel.paths, extra = sel.extra }
+    state.last = { paths = sel.paths, extra = sel.extra, root = M.project_root() }
     local cmd = build_cmd(sel.paths, sel.extra)
     return { cmd = cmd, report_dir = M.get_test_report_dir() }
+end
+
+---@param context poly_test.Context
+function M.build_run_test_cmd(context)
+    return with_toggle_root(context, build_run_test_cmd)
 end
 
 --------------------------------------------------------------------------------
@@ -342,13 +367,16 @@ local function bash_path()
     return on_path ~= "" and on_path or "/bin/bash"
 end
 
+-- Report folder of the last debug launch, read by the session-end listener (registered once).
+local debug_report_dir
+
 --- Launch bashdb on the bashunit binary, passing the same args we'd give a normal run.
 --- Notes:
 --- * The mason bash-debug-adapter wraps bashdb. `program` should be the bash
 ---   script to debug (we use bashunit), `args` go to the script itself.
 --- * We point `cwd` at the project root so relative test paths work.
 ---@param context poly_test.Context
-function M.dap_launch_test(context)
+local function dap_launch_test(context)
     local bin = M.find_bashunit_bin()
     if not bin then
         vim.notify("bashunit not found; cannot debug", vim.log.levels.ERROR)
@@ -369,7 +397,13 @@ function M.dap_launch_test(context)
         return
     end
 
-    state.last = { paths = sel.paths, extra = sel.extra, filetype = vim.bo.filetype }
+    state.last = {
+        paths = sel.paths,
+        extra = sel.extra,
+        -- a toggle keeps the filetype of the last test (the current buffer can be of another language)
+        filetype = toggle_root and (state.last.filetype or "sh") or vim.bo.filetype,
+        root = M.project_root(),
+    }
 
     -- Same arg shape as a normal bashunit run: --log-junit <report> <paths...> [--filter fn]
     local args = { "--log-junit", report_file() }
@@ -400,6 +434,8 @@ function M.dap_launch_test(context)
     -- Reparse the test report only when OUR bashunit test session ends.
     -- (Plain `<leader>rd` debug-current-file also uses bashdb; we must not
     -- trigger test-report load for those non-test sessions.)
+    -- The report folder of this launch: at the end of the session the current buffer can belong to another project.
+    debug_report_dir = M.get_test_report_dir()
     if not dap.listeners.after.event_terminated["bash-test-report-reload"] then
         dap.listeners.after.event_terminated["bash-test-report-reload"] = function(session, _body)
             local cfg = session and session.config
@@ -414,7 +450,7 @@ function M.dap_launch_test(context)
                     -- clearing would drop every other test's result from the
                     -- tree. Mirrors the non-debug run path (process, no clear).
                     require("poly-test.report").process(
-                        M.get_test_report_dir(),
+                        debug_report_dir or M.get_test_report_dir(),
                         (state.last and state.last.filetype) or "sh"
                     )
                 end)
@@ -445,6 +481,11 @@ function M.dap_launch_test(context)
         env = context.env or {},
         terminalKind = "integrated",
     })
+end
+
+---@param context poly_test.Context
+function M.dap_launch_test(context)
+    return with_toggle_root(context, dap_launch_test)
 end
 
 return M

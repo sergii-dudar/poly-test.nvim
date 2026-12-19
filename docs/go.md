@@ -24,7 +24,10 @@ If `dlv` is missing, debug-test keymaps will print an install hint.
   The path lives **outside** your repo so nothing needs to be `.gitignore`d.
 
 * The JSON event stream is parsed by `lua/poly-test/lang/go/json-parser.lua`
-  into `test_report.TestResult` records keyed `<package-import-path>#<TestFn>`.
+  into `test_report.TestResult` records keyed `<package-import-path>#<TestFn>`. The report side then gives each
+  test file its own container: `<package-import-path>/<file name>#<TestFn>`, with the file of the test function
+  from the index (`go list` + Tree-sitter). The tree view shows package → file → test, and the signs go to the
+  correct file. A test that the index does not know yet keeps the package container.
 
 * Subtests (`t.Run("name", ...)`) are aggregated under the parent test as
   multiple `invocations` — same approach used for Rust parametrized cases.

@@ -22,7 +22,13 @@ A test file is a `*_spec.lua` or `*_test.lua` file, or a `.lua` file under `test
 ## Test types
 
 - nearest: the file with `--filter` set to the full name of the `it()` at the cursor. When the name is not a
-  plain string, the plugin runs the enclosing `describe()` block.
+  plain string, the plugin runs the enclosing `describe()` block. `context`, `insulate` and `expose` blocks count
+  as `describe` blocks.
+- A dynamic `it()` (a name built at run time) gets one aggregated result on its line; a literal `it()` in the
+  same block keeps its own result.
+- A failed test gets its error line from the busted message (`<file>:<line>: ...`). An error in a hook
+  (`before_each`, `lazy_setup`, ...) or in a `describe` body becomes a failed result such as
+  `outer::<before_each error>`.
 - file, dir (the folder of the file), all and all_modules (the project root).
 - param: not available for busted.
 - debug: a direct DAP launch of busted with a helper that starts the debugger before the specs. The report loads

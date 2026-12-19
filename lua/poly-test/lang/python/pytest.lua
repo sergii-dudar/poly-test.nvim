@@ -59,7 +59,14 @@ local function find_project_root(start)
 end
 
 ---@return string
+-- The project root of the last test while a toggle of it (`TOGGLE_LAST_DEBUG`) builds its command or debug launch:
+-- the current buffer can belong to another project.
+local toggle_root
+
 function M.project_root()
+    if toggle_root then
+        return toggle_root
+    end
     local file = vim.fn.expand("%:p")
     local start = (file ~= "" and vim.fn.fnamemodify(file, ":h")) or vim.fn.getcwd()
     if _root_cache[start] ~= nil then
@@ -145,8 +152,16 @@ end
 
 ---@return string
 local function report_file()
-    local dir = M.get_test_report_dir()
+    local root = M.project_root()
+    local dir = report_dir_for(root)
     vim.fn.mkdir(dir, "p")
+    -- The project root of the run, for the parser: the folder name cannot be turned back into the path, and the
+    -- current buffer can belong to another project when the report is read.
+    local h = io.open(dir .. "/.project-root", "w")
+    if h then
+        h:write(root)
+        h:close()
+    end
     return dir .. "/junit.xml"
 end
 
@@ -173,6 +188,12 @@ local function py_test_query()
         (class_definition
           name: (identifier) @cls.name
           (#match? @cls.name "^Test|Test$")
+        ) @cls.def
+
+        ;; unittest classes of any name: a base class named *TestCase (unittest.TestCase, IsolatedAsyncioTestCase)
+        (class_definition
+          superclasses: (argument_list) @cls.bases
+          (#match? @cls.bases "TestCase")
         ) @cls.def
 
         ;; Function definitions whose name starts with test_
@@ -308,7 +329,7 @@ local function resolve_test_paths(context, opts)
     elseif t == test_types.ALL_TESTS or t == test_types.ALL_MODULES_TESTS or t == test_types.SELECTED_MODULES_TESTS then
         return { M.project_root() }
     elseif t == test_types.ALL_DIR_TESTS then
-        return { vim.fn.expand("%:p:h") }
+        return { context.dir or vim.fn.expand("%:p:h") }
     elseif t == test_types.FILE_TESTS then
         return { file }
     elseif t == test_types.CURRENT_TEST or t == test_types.CURRENT_PARAMETRIZED_NUM_TEST then
@@ -347,9 +368,22 @@ function M.prepare_test_context(context)
     return true
 end
 
+--- Run `fn(context)`; for a toggle of the last test, `M.project_root()` gives the root of that test meanwhile.
+---@param context poly_test.Context
+---@param fn fun(context: poly_test.Context): any
+local function with_toggle_root(context, fn)
+    toggle_root = context.test_type == test_types.TOGGLE_LAST_DEBUG and state.last and state.last.root or nil
+    local ok, result = pcall(fn, context)
+    toggle_root = nil
+    if not ok then
+        error(result, 0)
+    end
+    return result
+end
+
 ---@param context poly_test.Context
 ---@return poly_test.TestCmd
-function M.build_run_test_cmd(context)
+local function build_run_test_cmd(context)
     local py = M.find_python_bin()
     if not py then
         return abort_no_pytest("python interpreter not found")
@@ -367,9 +401,14 @@ function M.build_run_test_cmd(context)
         return abort_no_pytest("No previous python test to rerun")
     end
 
-    state.last = { paths = paths }
+    state.last = { paths = paths, root = M.project_root() }
     local cmd = build_cmd(py, paths)
     return { cmd = cmd, report_dir = M.get_test_report_dir() }
+end
+
+---@param context poly_test.Context
+function M.build_run_test_cmd(context)
+    return with_toggle_root(context, build_run_test_cmd)
 end
 
 --------------------------------------------------------------------------------
@@ -379,8 +418,11 @@ end
 -- (debugpy). We invoke pytest via `module = "pytest"` and pass the nodeid
 -- as the first arg (debugpy requires test target before flags).
 
+-- Report folder of the last debug launch, read by the session-end listener (registered once).
+local debug_report_dir
+
 ---@param context poly_test.Context
-function M.dap_launch_test(context)
+local function dap_launch_test(context)
     local py = M.find_python_bin()
     if not py then
         vim.notify("python interpreter not found; cannot debug", vim.log.levels.ERROR)
@@ -402,7 +444,7 @@ function M.dap_launch_test(context)
         return
     end
 
-    state.last = { paths = paths }
+    state.last = { paths = paths, root = M.project_root() }
     local args = vim.deepcopy(paths)
     table.insert(args, "--junit-xml=" .. report_file())
 
@@ -411,6 +453,8 @@ function M.dap_launch_test(context)
     -- Reparse the test report only when OUR pytest test session ends.
     -- (Plain `<leader>rd` debug-current-file also uses the python adapter;
     -- we must not trigger test-report load for those non-test sessions.)
+    -- The report folder of this launch: at the end of the session the current buffer can belong to another project.
+    debug_report_dir = M.get_test_report_dir()
     if not dap.listeners.after.event_terminated["python-test-report-reload"] then
         dap.listeners.after.event_terminated["python-test-report-reload"] = function(session, _body)
             local cfg = session and session.config
@@ -424,7 +468,7 @@ function M.dap_launch_test(context)
                     -- clear): a single-test debug only re-runs one test, so
                     -- clearing would drop every other test's result from the
                     -- tree. Mirrors the non-debug run path (process, no clear).
-                    require("poly-test.report").process(M.get_test_report_dir(), "python")
+                    require("poly-test.report").process(debug_report_dir or M.get_test_report_dir(), "python")
                 end)
             end)
         end
@@ -442,6 +486,11 @@ function M.dap_launch_test(context)
         justMyCode = false,
         pythonPath = py,
     })
+end
+
+---@param context poly_test.Context
+function M.dap_launch_test(context)
+    return with_toggle_root(context, dap_launch_test)
 end
 
 return M

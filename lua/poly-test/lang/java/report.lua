@@ -240,10 +240,12 @@ function M.id_to_file(classname, report_dir)
             return hit
         end
     end
-    local fallback = reef_java_common.java_class_to_proj_path(outer_class)
-    if type(fallback) == "string" and fallback ~= "" then
-        -- glob() without {list} joins several matches with newlines; take the first one.
-        return vim.split(fallback, "\n", { plain = true })[1]
+    -- Fallback: the class index of the workspace (Neovim's cwd, e.g. the root of a multi-module project whose report
+    -- dir is in a module): one pruned walk, cached, not a recursive glob of the whole tree for each class (that froze
+    -- Neovim for seconds in a large project).
+    local workspace_root = vim.fn.getcwd()
+    if workspace_root ~= project_root then
+        return index_lookup(workspace_root, relative_path)
     end
     return nil
 end

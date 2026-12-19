@@ -1,6 +1,6 @@
 -- C# test runner: builds `dotnet test` commands for each test_types.
 --
--- See lua/modules/cs/CS_TESTS.md for the full design. Highlights:
+-- See docs/cs.md for the full design. Highlights:
 --   * `dotnet test` with the built-in TRX logger (uniform across xunit / nunit /
 --     mstest, no per-project NuGet packages required).
 --   * Test discovery at cursor/file uses treesitter (poly-test.lang.cs.ts) to build

@@ -34,7 +34,9 @@ local OPTIONAL_FUNCTIONS = {
     "get_run_report_dir",
     "set_param_num",
 }
-local REQUIRED_STRINGS = { "group_separator", "diagnostic_source", "trouble_source", "id" }
+-- trouble_source is optional (trouble.nvim is optional): a language without it opens no Trouble view.
+local REQUIRED_STRINGS = { "group_separator", "diagnostic_source", "id" }
+local OPTIONAL_STRINGS = { "trouble_source" }
 
 --- Check one loaded language against the contract.
 ---@param id string
@@ -54,6 +56,11 @@ local function check_language(id, language)
     for _, name in ipairs(REQUIRED_STRINGS) do
         if type(language[name]) ~= "string" or language[name] == "" then
             table.insert(errors, name .. " is missing")
+        end
+    end
+    for _, name in ipairs(OPTIONAL_STRINGS) do
+        if language[name] ~= nil and (type(language[name]) ~= "string" or language[name] == "") then
+            table.insert(errors, name .. " is " .. type(language[name]) .. ", expected a non-empty string")
         end
     end
     if language.dap_output_attacher ~= nil and type(language.dap_output_attacher) ~= "table" then

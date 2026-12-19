@@ -1,5 +1,6 @@
 local test_types = require("poly-test.test-type")
 local helper = require("reef.spec_helper")
+local support = require("poly-test.support")
 
 describe("poly-test.lang.go.go-test", function()
     local go_test
@@ -103,5 +104,26 @@ describe("poly-test.lang.go.go-test", function()
 
         -- then
         assert.is_nil(report_dir)
+    end)
+
+    it("runs a toggle of the last test in the module of that test, not of the current buffer", function()
+        -- given: the last test is in the module /m1; the current buffer is in another module
+        support.local_value(go_test, "state").last = {
+            kind = "single",
+            pkg_pattern = "./calc",
+            run_regex = "^TestAdd$",
+            module_root = "/m1",
+            pkg_dir = "/m1/calc",
+        }
+        local resolve_cmd = support.local_value(go_test, "resolve_cmd")
+        local report_dir_for = support.local_value(go_test, "report_dir_for")
+
+        -- when
+        local cmd, report_dir = resolve_cmd({ test_type = test_types.TOGGLE_LAST_DEBUG })
+
+        -- then
+        assert.are.equal(report_dir_for("/m1"), report_dir)
+        assert.matches("^cd '?/m1'? ", cmd[3])
+        assert.matches("TestAdd", cmd[3])
     end)
 end)

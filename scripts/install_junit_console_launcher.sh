@@ -3,12 +3,8 @@
 install_dir="$HOME/tools/java-extensions/junit"
 jar_name="junit-platform-console-standalone.jar"
 jar_path="$install_dir/$jar_name"
-if [ -f "$jar_path" ]; then
-    echo "$jar_path already exists, reinstalling"
-    rm "$jar_path"
-fi
 
-mkdir -p "$install_dir" && cd "$install_dir"
+mkdir -p "$install_dir" && cd "$install_dir" || exit 1
 
 # Define the major.minor version to track
 major_minor="6.1"
@@ -23,5 +19,15 @@ if [ -z "$latest_version" ]; then
 fi
 
 echo "Downloading JUnit Console Launcher version $latest_version"
-wget -O "$jar_name" "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/$latest_version/junit-platform-console-standalone-$latest_version.jar"
+# Download to a temporary file first: a failed download must not remove (or replace) the jar that works now.
+tmp_file="$jar_name.download"
+if ! wget -O "$tmp_file" "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/$latest_version/junit-platform-console-standalone-$latest_version.jar"; then
+    rm -f "$tmp_file"
+    echo "Download failed; $jar_path was not changed" >&2
+    exit 1
+fi
+if [ -f "$jar_path" ]; then
+    echo "$jar_path already exists, reinstalling"
+fi
+mv "$tmp_file" "$jar_name"
 echo "$jar_name successfully downloaded to $jar_path"

@@ -61,12 +61,9 @@ function M.show_output()
     end
 end
 
---- Hide the test output window.
+--- Hide the test output window (from any buffer, also from the output window itself).
 function M.hide_output()
-    local core = current()
-    if core then
-        core.hide_test_output()
-    end
+    require("poly-test.report").hide_test_output()
 end
 
 --- Load the last report of the project from disk.
@@ -126,7 +123,7 @@ local ACTIONS = {
     { "debug_nearest", "Debug Current Test", function() M.run({ type = tt.CURRENT_TEST, debug = true }) end },
     { "toggle_debug", "Toggle Debug of Last Test Cmd", function() M.toggle_debug() end },
     { "run_file", "Run File Tests", function() M.run({ type = tt.FILE_TESTS }) end },
-    { "debug_file", "Run File Tests", function() M.run({ type = tt.FILE_TESTS, debug = true }) end },
+    { "debug_file", "Debug File Tests", function() M.run({ type = tt.FILE_TESTS, debug = true }) end },
     { "run_all", "Run All Tests", function() M.run({ type = tt.ALL_TESTS }) end },
     { "run_param", "Run Current Parametrized Single Test", function() M.run({ type = tt.CURRENT_PARAMETRIZED_NUM_TEST }) end },
     { "debug_param", "Debug Current Parametrized Single Test", function() M.run({ type = tt.CURRENT_PARAMETRIZED_NUM_TEST, debug = true }) end },

@@ -27,7 +27,7 @@ local M = {
 
 -- workspace_root -> {
 --   pkg_dirs           = { [import_path] = dir },
---   container_files    = { [import_path] = file_path of first test file },
+--   container_files    = { [import_path] = first test file, ["<import_path>/<file name>"] = that test file },
 --   fn_to_file         = { [import_path] = { [fn_name] = file_path } },
 --   positions_by_file  = { [file_path] = { positions = {...}, container_line = N|nil } },
 -- }
@@ -295,6 +295,8 @@ local function build_index(module_root)
                         container_line = container_line,
                         tick = buffer_tick(abs),
                     }
+                    -- the container of one test file (the ids of parse_results)
+                    container_files[import_path .. "/" .. vim.fn.fnamemodify(abs, ":t")] = abs
                 end
             end
             if first_file then
@@ -329,10 +331,25 @@ end
 function M.parse_results(dirs)
     local raw = json_parser.parse_results(dirs)
 
-    -- Per-test file-level resolution: when a test fn lives in a specific file
-    -- (not the index's "first test file"), reroute id_to_file by tweaking the
-    -- container_files index lazily. We don't need to rewrite results here.
-    return raw
+    -- One container for each test file: "<package>#<TestFn>" becomes "<package>/<file name>#<TestFn>", with the file
+    -- of the test function from the index (the core maps a container to one file, and a package spans several test
+    -- files). A test the index does not know (a new file) keeps the package container.
+    local module_root = resolve_module_root(dirs and dirs[1])
+    if not module_root then
+        return raw
+    end
+    local fn_to_file = build_index(module_root).fn_to_file
+    local results = {}
+    for id, result in pairs(raw) do
+        local package, fn = id:match("^(.+)#(.+)$")
+        local file = package and fn_to_file[package] and fn_to_file[package][fn]
+        if file then
+            results[package .. "/" .. vim.fn.fnamemodify(file, ":t") .. "#" .. fn] = result
+        else
+            results[id] = result
+        end
+    end
+    return results
 end
 
 ---@param container_id string  Go package import path

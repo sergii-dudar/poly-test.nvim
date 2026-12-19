@@ -1,19 +1,33 @@
 local helper = require("reef.spec_helper")
+local support = require("poly-test.support")
 
 describe("poly-test.lang.bash.bashunit", function()
     local bashunit
 
-    --- The local function `bash_path` of the module (an upvalue of dap_launch_test).
+    --- The local function `bash_path` of the module (an upvalue of dap_launch_test, at any depth).
     local function bash_path()
-        for i = 1, 255 do
-            local name, value = debug.getupvalue(bashunit.dap_launch_test, i)
-            if not name then
+        local function find(fn, seen)
+            if seen[fn] then
                 return nil
             end
-            if name == "bash_path" then
-                return value
+            seen[fn] = true
+            for i = 1, 255 do
+                local name, value = debug.getupvalue(fn, i)
+                if not name then
+                    return nil
+                end
+                if name == "bash_path" then
+                    return value
+                end
+                if type(value) == "function" then
+                    local found = find(value, seen)
+                    if found then
+                        return found
+                    end
+                end
             end
         end
+        return find(bashunit.dap_launch_test, {})
     end
 
     before_each(function()
@@ -73,5 +87,36 @@ describe("poly-test.lang.bash.bashunit", function()
             -- then
             assert.are.equal("/bin/bash", bash_path()())
         end)
+    end)
+
+    it("gives the project root of the last test while a toggle of it builds", function()
+        -- given: the last test is in /p1
+        support.local_value(bashunit, "state").last = { paths = "/p1/tests/a_test.sh", root = "/p1" }
+        local with_toggle_root = support.local_value(bashunit, "with_toggle_root")
+        local toggle = require("poly-test.test-type").TOGGLE_LAST_DEBUG
+
+        -- when
+        local during = with_toggle_root({ test_type = toggle }, function()
+            return bashunit.project_root()
+        end)
+        local other = with_toggle_root({ test_type = require("poly-test.test-type").FILE_TESTS }, function()
+            return bashunit.project_root()
+        end)
+
+        -- then
+        assert.are.equal("/p1", during)
+        assert.are_not.equal("/p1", other)
+        assert.are_not.equal("/p1", bashunit.project_root())
+    end)
+
+    it("runs the folder of a tree view group (context.dir) for a directory run", function()
+        -- when
+        local selection = support.local_value(bashunit, "resolve_test_selection")({
+            test_type = require("poly-test.test-type").ALL_DIR_TESTS,
+            dir = "/p/tests/unit",
+        }, {})
+
+        -- then
+        assert.are.same({ paths = "/p/tests/unit" }, selection)
     end)
 end)

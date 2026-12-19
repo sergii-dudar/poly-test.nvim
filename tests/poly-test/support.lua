@@ -177,4 +177,41 @@ function M.toy(overrides)
     return language
 end
 
+--- A local value of a module (a function or a table), found through the upvalues of its functions at any depth.
+--- Also returns the function that holds it and the upvalue index, for `debug.setupvalue`.
+---@param root table|function a module table or a function
+---@param name string
+---@return any value, function|nil holder, integer|nil index
+function M.local_value(root, name)
+    local seen, queue = {}, {}
+    if type(root) == "function" then
+        table.insert(queue, root)
+    else
+        for _, value in pairs(root) do
+            if type(value) == "function" then
+                table.insert(queue, value)
+            end
+        end
+    end
+    while #queue > 0 do
+        local fn = table.remove(queue, 1)
+        if not seen[fn] then
+            seen[fn] = true
+            for i = 1, 255 do
+                local upvalue_name, value = debug.getupvalue(fn, i)
+                if not upvalue_name then
+                    break
+                end
+                if upvalue_name == name then
+                    return value, fn, i
+                end
+                if type(value) == "function" then
+                    table.insert(queue, value)
+                end
+            end
+        end
+    end
+    return nil
+end
+
 return M

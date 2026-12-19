@@ -250,7 +250,8 @@ local function test_chain_at_cursor()
     local row = cursor[1] - 1
 
     local IT_NAMES = { it = true, pending = true, spec = true, test = true }
-    local DESC_NAMES = { describe = true }
+    -- busted block aliases: context, insulate and expose are describe blocks too.
+    local DESC_NAMES = { describe = true, context = true, insulate = true, expose = true }
 
     local function call_name(node)
         local fn = node:field("name")[1] or node:child(0)
@@ -479,7 +480,8 @@ local state = {}
 ---@return string[]|nil cmd, string|nil report_dir
 local function resolve_cmd(context)
     local t = context.test_type
-    local root = M.project_root()
+    -- A toggle of the last test runs in the project of that test, not in the project of the current buffer.
+    local root = (t == test_types.TOGGLE_LAST_DEBUG and state.last and state.last.project_root) or M.project_root()
 
     if t == test_types.ALL_TESTS or t == test_types.ALL_MODULES_TESTS then
         local files = find_test_files(root)
@@ -487,18 +489,18 @@ local function resolve_cmd(context)
             vim.notify("Lua test runner: no test files found in " .. root, vim.log.levels.WARN)
             return nil, nil
         end
-        state.last = { kind = "all", spec_paths = files, test_type = t }
+        state.last = { kind = "all", spec_paths = files, test_type = t, project_root = root }
         return build_shell_cmd({ spec_paths = files, project_root = root })
     end
 
     if t == test_types.ALL_DIR_TESTS then
-        local dir = vim.fn.expand("%:p:h")
+        local dir = context.dir or vim.fn.expand("%:p:h")
         local files = find_test_files(dir)
         if #files == 0 then
             vim.notify("Lua test runner: no test files in " .. dir, vim.log.levels.WARN)
             return nil, nil
         end
-        state.last = { kind = "dir", spec_paths = files, test_type = t }
+        state.last = { kind = "dir", spec_paths = files, test_type = t, project_root = root }
         return build_shell_cmd({ spec_paths = files, project_root = root })
     end
 
@@ -507,7 +509,7 @@ local function resolve_cmd(context)
         if file == "" then
             return nil, nil
         end
-        state.last = { kind = "file", spec_paths = { file }, test_type = t }
+        state.last = { kind = "file", spec_paths = { file }, test_type = t, project_root = root }
         return build_shell_cmd({ spec_paths = { file }, project_root = root })
     end
 
@@ -519,7 +521,14 @@ local function resolve_cmd(context)
             return nil, nil
         end
         local filter = chain_to_filter(chain, not is_dynamic)
-        state.last = { kind = "single", spec_paths = { file }, filter = filter, chain = chain, test_type = t }
+        state.last = {
+            kind = "single",
+            spec_paths = { file },
+            filter = filter,
+            chain = chain,
+            test_type = t,
+            project_root = root,
+        }
         if is_dynamic then
             vim.notify(
                 "Lua test runner: dynamic it() name detected — running enclosing describe block",
@@ -668,7 +677,8 @@ function M.dap_launch_test(context)
     -- The selection is stored in the shared `state.last` so it survives across a
     -- regular <-> debug toggle (TOGGLE_LAST_DEBUG / <leader>tD, <leader>tl).
     local t = context.test_type
-    local root = M.project_root()
+    -- A toggle of the last test runs in the project of that test, not in the project of the current buffer.
+    local root = (t == test_types.TOGGLE_LAST_DEBUG and state.last and state.last.project_root) or M.project_root()
     local spec_paths, filter
     if t == test_types.TOGGLE_LAST_DEBUG then
         if not state.last then
@@ -686,14 +696,21 @@ function M.dap_launch_test(context)
         end
         spec_paths = { file }
         filter = chain_to_filter(chain, not is_dynamic)
-        state.last = { kind = "single", spec_paths = spec_paths, filter = filter, chain = chain, test_type = t }
+        state.last = {
+            kind = "single",
+            spec_paths = spec_paths,
+            filter = filter,
+            chain = chain,
+            test_type = t,
+            project_root = root,
+        }
     elseif t == test_types.FILE_TESTS then
         local file = vim.fn.expand("%:p")
         if file == "" then
             return
         end
         spec_paths = { file }
-        state.last = { kind = "file", spec_paths = spec_paths, test_type = t }
+        state.last = { kind = "file", spec_paths = spec_paths, test_type = t, project_root = root }
     else
         vim.notify("Lua test debug: only CURRENT_TEST / FILE_TESTS supported", vim.log.levels.WARN)
         return

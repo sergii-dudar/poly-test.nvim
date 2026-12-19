@@ -70,6 +70,19 @@ function M.id_to_file(container_id, report_dir)
     return nil
 end
 
+--- A test class: its name starts or ends with Test, or a base class is a unittest TestCase (any class name).
+---@param class_node TSNode
+---@param cname string
+---@param bufnr integer
+---@return boolean
+local function is_test_class(class_node, cname, bufnr)
+    if cname:match("^Test") or cname:match("Test$") then
+        return true
+    end
+    local bases = class_node:field("superclasses")[1]
+    return bases ~= nil and vim.treesitter.get_node_text(bases, bufnr):match("TestCase") ~= nil
+end
+
 local _query
 local function py_test_query()
     if _query then
@@ -156,7 +169,7 @@ function M.find_test_positions(file_path, opts)
                     local cname_node = def:field("name")[1]
                     if cname_node then
                         local cname = vim.treesitter.get_node_text(cname_node, bufnr)
-                        if cname:match("^Test") or cname:match("Test$") then
+                        if is_test_class(def, cname, bufnr) then
                             local body = def:field("body")[1]
                             if body then
                                 for m in body:iter_children() do
@@ -196,7 +209,7 @@ function M.find_test_positions(file_path, opts)
             local cname_node = child:field("name")[1]
             if cname_node then
                 local cname = vim.treesitter.get_node_text(cname_node, bufnr)
-                if cname:match("^Test") or cname:match("Test$") then
+                if is_test_class(child, cname, bufnr) then
                     local body = child:field("body")[1]
                     if body then
                         for m in body:iter_children() do

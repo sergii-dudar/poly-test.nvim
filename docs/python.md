@@ -16,7 +16,8 @@ to emit JUnit XML.
 - `<leader>ta` — run all tests in current file's directory
 - `<leader>tm` / `<leader>tM` — run all project tests (aliased to ALL_TESTS)
 - `<leader>tl` — re-run last
-- `<leader>tD` — toggle last between debug / non-debug
+- `<leader>tD` — toggle last between debug / non-debug (in the project of the last test, also from a buffer
+  of another project or language)
 - `<leader>to/tO/tL/tv/txx/txd` — show/hide/load output, tree view, Trouble, picker
 
 After a run finishes, pass/fail signs appear at each `def test_*` line (and
@@ -54,7 +55,8 @@ Tests follow standard pytest conventions:
 - Files named `test_*.py` or `*_test.py` (configurable via pytest.ini).
 - Test functions: `def test_*` at module level.
 - Test methods: `class Test*` (or `*Test`) containing `def test_*` methods.
-- unittest-style `class Foo(unittest.TestCase): def test_*` is fully supported.
+- unittest-style `class Foo(unittest.TestCase): def test_*` is fully supported, also when the class name has no
+  `Test` (a base class named `*TestCase` marks a test class).
 - `@pytest.mark.parametrize` invocations are aggregated into a single test
   result whose `invocations` list contains one entry per parametrize case.
 
@@ -73,7 +75,10 @@ Tests follow standard pytest conventions:
    the shared `poly-test.report` core. `junit-xml.lua` parses
    pytest's XML, derives the source file from `classname` (pytest doesn't
    reliably emit `file=` attrs by default), splits class vs module-level
-   tests, and aggregates parametrize invocations.
+   tests, and aggregates parametrize invocations. The project root for these paths is the root of the run: the
+   runner writes it to `.project-root` next to `junit.xml`, because the current buffer can belong to another
+   project when the report is read. A collection error becomes a failed `<collection error>` result of its
+   module file.
 4. **Signs / Trouble / tree** — handled by the shared core
    (`poly-test.report`). Diagnostic source: `pytest`. Trouble
    source: `poly_test_python`.

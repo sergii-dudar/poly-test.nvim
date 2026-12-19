@@ -14,12 +14,20 @@ local log = require("reef.log").new({
     level = vim.log.levels.DEBUG,
 })
 
+--- The console buffer of dap-ui; nil when dap-ui has no console element (`dapui.setup()` not called).
+---@param dapui table
+---@return integer|nil
+local function dapui_console_buffer(dapui)
+    local console = dapui.elements and dapui.elements.console
+    return console and console.buffer and console.buffer() or nil
+end
+
 local function write_to_dapui_console(lines)
     local ok_dap, dap = pcall(require, "dap")
     local ok_dapui, dapui = pcall(require, "dapui")
     if ok_dap and ok_dapui and dap.session() then
         -- Get the console buffer from dapui
-        local console_buf = dapui.elements.console.buffer()
+        local console_buf = dapui_console_buffer(dapui)
 
         if console_buf and vim.api.nvim_buf_is_valid(console_buf) then
             -- Temporarily make buffer modifiable
@@ -44,7 +52,7 @@ local function clean_dapui_console()
     local ok_dapui, dapui = pcall(require, "dapui")
 
     if ok_dap and ok_dapui then
-        local console_buf = dapui.elements.console.buffer()
+        local console_buf = dapui_console_buffer(dapui)
         if console_buf and vim.api.nvim_buf_is_valid(console_buf) then
             local modifiable = vim.bo[console_buf].modifiable
             vim.bo[console_buf].modifiable = true
@@ -94,8 +102,9 @@ return {
         end
 
         --- Scan output lines for the language's attach banner; attach once.
+        ---@param task overseer.Task
         ---@param lines string[]
-        local function try_attach(lines)
+        local function try_attach(task, lines)
             if attached or not lines then
                 return
             end
@@ -108,7 +117,16 @@ return {
                 if target then
                     attached = true
                     log.debug("attaching via " .. att.name .. " target=" .. tostring(target))
-                    att.attach(target)
+                    -- A failed attach (nvim-dap missing, an error in a dap_attach option) must not leave the
+                    -- debuggee waiting for a debugger (the JVM starts with suspend=y): report it, stop the task.
+                    local ok, err = pcall(att.attach, target)
+                    if not ok then
+                        log.error("attach failed: " .. tostring(err))
+                        vim.schedule(function()
+                            vim.notify("poly-test: debug attach failed: " .. tostring(err), vim.log.levels.ERROR)
+                            task:stop()
+                        end)
+                    end
                     break
                 end
             end
@@ -124,7 +142,7 @@ return {
                 -- Per-language output-driven DAP attach (Java JDWP / C# testhost).
                 -- Scans ALL provided lines (not just the first) since the banner may
                 -- be preceded by other output.
-                try_attach(lines)
+                try_attach(task, lines)
 
                 vim.schedule(function()
                     write_to_dapui_console(lines)

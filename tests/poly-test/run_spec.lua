@@ -370,6 +370,113 @@ describe("poly-test.run", function()
             assert.are.same({ "close" }, state.overseer_calls)
         end)
 
+        it("ends the previous own task before the prompts of the next run", function()
+            -- given
+            run.run({ test_type = test_types.FILE_TESTS })
+            local first = state.tasks[1]
+            local disposed_at_prompt
+            toy.prepare_test_context = function()
+                disposed_at_prompt = first:is_disposed()
+                return true
+            end
+
+            -- when
+            run.run({ test_type = test_types.FILE_TESTS })
+
+            -- then
+            assert.is_true(disposed_at_prompt)
+        end)
+
+        it("tells whether a run started that will give a report", function()
+            -- when / then: no language for the filetype
+            vim.bo.filetype = "none"
+            assert.is_false(run.run({ test_type = test_types.FILE_TESTS }))
+
+            -- a guard of the language
+            vim.bo.filetype = "toy"
+            toy.can_test = function()
+                return false, "no test here"
+            end
+            assert.is_false(run.run({ test_type = test_types.CURRENT_TEST }))
+
+            -- an abort command
+            toy.can_test = nil
+            toy.build_run_test_cmd = function()
+                return { cmd = { "echo", "nothing to run" } }
+            end
+            assert.is_false(run.run({ test_type = test_types.FILE_TESTS }))
+
+            -- a task that starts
+            toy.build_run_test_cmd = function()
+                return { cmd = { "toy" }, report_dir = "/toy/report" }
+            end
+            assert.is_true(run.run({ test_type = test_types.FILE_TESTS }))
+        end)
+
+        it("goes back to the place of the key press when the user moved during the prompts", function()
+            -- given: the cursor is on line 5 at the key press, the prompts (a build) take a while
+            state.valid_windows = { [100] = true }
+            state.buffer_lines[1] = vim.split(string.rep("x\n", 29), "\n")
+            state.cursor = { 5, 0 }
+            vim.deep_equal = function(a, b)
+                return a[1] == b[1] and a[2] == b[2]
+            end
+            local built_on
+            toy.prepare_test_context = function()
+                state.cursor = { 20, 0 } -- the user moves
+                return true
+            end
+            toy.build_run_test_cmd = function()
+                built_on = vim.api.nvim_win_get_cursor(0)[1]
+                return { cmd = { "toy" }, report_dir = "/toy/report" }
+            end
+
+            -- when
+            run.run({ test_type = test_types.CURRENT_TEST })
+
+            -- then
+            assert.are.equal(5, built_on)
+            assert.are.same({ 5, 0 }, state.cursor)
+            assert.is_truthy(vim.tbl_contains(state.commands, "normal! m'"))
+        end)
+
+        it("leaves the cursor alone for a toggle of the last test", function()
+            -- given
+            state.valid_windows = { [100] = true }
+            state.cursor = { 5, 0 }
+            vim.deep_equal = function(a, b)
+                return a[1] == b[1] and a[2] == b[2]
+            end
+            run.run({ test_type = test_types.FILE_TESTS })
+            toy.prepare_test_context = function()
+                state.cursor = { 20, 0 }
+                return true
+            end
+
+            -- when
+            run.run({ test_type = test_types.TOGGLE_LAST_DEBUG })
+
+            -- then
+            assert.are.same({ 20, 0 }, state.cursor)
+        end)
+
+        it(
+            "runs a toggle of the last test in the language of the last run, from a buffer of another filetype",
+            function()
+                -- given
+                run.run({ test_type = test_types.CURRENT_TEST })
+                vim.bo.filetype = "markdown"
+
+                -- when
+                run.toggle_debug()
+
+                -- then
+                assert.are.equal(2, #state.toy_builds)
+                assert.are.equal(test_types.TOGGLE_LAST_DEBUG, state.toy_builds[2].test_type)
+                assert.are.same({}, state.notifications)
+            end
+        )
+
         it("ends a live DAP session before a direct DAP debug run", function()
             -- given
             dap.session_value = {}

@@ -1,4 +1,5 @@
 local helper = require("reef.spec_helper")
+local support = require("poly-test.support")
 
 describe("poly-test.lang.go.report", function()
     local go_lang
@@ -116,6 +117,7 @@ describe("poly-test.lang.go.report", function()
         -- then
         assert.are.equal("/tmp/nvim-test-cache/poly-test/go/repo_go-service", report_dir)
     end)
+
     describe("positions of the index", function()
         local file = "/mod/pkg/calc_test.go"
         local tick
@@ -192,5 +194,44 @@ describe("poly-test.lang.go.report", function()
             -- then
             assert.are.same({ 7 }, marked)
         end)
+    end)
+
+    it("gives each test file of a package its own container", function()
+        -- given: the report dir is inside the module (/mod/.test-report), the index knows the file of TestWorks
+        helper.stub_module("poly-test.lang.go.json-parser", {
+            parse_results = function()
+                return {
+                    ["github.com/acme/pkg#TestWorks"] = { status = "passed" },
+                    ["github.com/acme/pkg#TestNew"] = { status = "passed" },
+                }
+            end,
+        })
+        go_lang = helper.reload("poly-test.lang.go.report")
+        support.local_value(go_lang, "index_cache")["/mod"] = {
+            pkg_dirs = {},
+            positions_by_file = {},
+            fn_to_file = { ["github.com/acme/pkg"] = { TestWorks = "/mod/pkg/works_test.go" } },
+            container_files = {
+                ["github.com/acme/pkg"] = "/mod/pkg/works_test.go",
+                ["github.com/acme/pkg/works_test.go"] = "/mod/pkg/works_test.go",
+            },
+        }
+
+        -- when
+        local results = go_lang.parse_results({ "/mod/.test-report" })
+
+        -- then: a test the index does not know yet (a new file) keeps the package container
+        local ids = {}
+        for id in pairs(results) do
+            table.insert(ids, id)
+        end
+        table.sort(ids)
+        assert.are.same({ "github.com/acme/pkg#TestNew", "github.com/acme/pkg/works_test.go#TestWorks" }, ids)
+        assert.are.equal(
+            "/mod/pkg/works_test.go",
+            go_lang.id_to_file("github.com/acme/pkg/works_test.go", "/mod/.test-report")
+        )
+        local display = go_lang.id_to_display("github.com/acme/pkg/works_test.go#TestWorks")
+        assert.are.same({ group = "github.com/acme/pkg", container = "works_test.go", member = "TestWorks" }, display)
     end)
 end)

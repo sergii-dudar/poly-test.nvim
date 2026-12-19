@@ -1,5 +1,6 @@
 local test_types = require("poly-test.test-type")
 local helper = require("reef.spec_helper")
+local support = require("poly-test.support")
 
 describe("poly-test.lang.rust.cargo", function()
     local cargo_test
@@ -97,7 +98,7 @@ describe("poly-test.lang.rust.cargo", function()
             "nextest",
             "run",
             "--tool-config-file",
-            "copilot-cli:/tmp/nvim-test-cache/poly-test/nextest.toml",
+            "poly-test:/tmp/nvim-test-cache/poly-test/nextest.toml",
             "--no-fail-fast",
             "--workspace",
         }, result.cmd)
@@ -135,7 +136,7 @@ describe("poly-test.lang.rust.cargo", function()
             "nextest",
             "run",
             "--tool-config-file",
-            "copilot-cli:/tmp/nvim-test-cache/poly-test/nextest.toml",
+            "poly-test:/tmp/nvim-test-cache/poly-test/nextest.toml",
             "--no-fail-fast",
             "-p",
             "crate-a",
@@ -160,5 +161,89 @@ describe("poly-test.lang.rust.cargo", function()
         -- then
         assert.are.same({ "-p", "my-crate" }, { result.cmd[#result.cmd - 1], result.cmd[#result.cmd] })
         assert.are.equal("/repo/rust/target/nextest/default", result.report_dir)
+    end)
+
+    describe("runnables of rust-analyzer", function()
+        local function runnable(cargo_args, executable_args)
+            return {
+                kind = "cargo",
+                args = { cargoArgs = cargo_args, executableArgs = executable_args, cwd = "/repo/rust/crate-a" },
+            }
+        end
+
+        it("never selects a doctest runnable, which nextest cannot run", function()
+            -- given
+            local pick_runnable = support.local_value(cargo_test, "pick_runnable")
+            local doctest = runnable({ "test", "--doc", "--package", "crate-a" }, { "add", "--exact" })
+            local test = runnable({ "test", "--package", "crate-a", "--lib" }, { "tests::adds", "--exact" })
+
+            -- when
+            local picked = pick_runnable({ doctest, test }, function()
+                return true
+            end)
+
+            -- then
+            assert.are.equal(test, picked)
+        end)
+
+        it("runs an ignored test: --include-ignored becomes --run-ignored all, --ignored becomes only", function()
+            -- given
+            local to_cmd = support.local_value(cargo_test, "runnable_to_nextest_cmd")
+
+            -- when
+            local all = to_cmd(runnable({ "test", "--lib" }, { "tests::slow", "--exact", "--include-ignored" }))
+            local only = to_cmd(runnable({ "test", "--lib" }, { "tests::slow", "--ignored" }))
+
+            -- then
+            assert.are.same({ "--run-ignored", "all" }, { all[8], all[9] })
+            assert.are.same({ "-E", "test(=tests::slow)" }, { all[10], all[11] })
+            assert.are.same({ "--run-ignored", "only" }, { only[8], only[9] })
+        end)
+
+        it("debugs in the package folder and builds the test binary without blocking Neovim", function()
+            -- given: a toggle of the last test (its runnable is kept)
+            local calls = {}
+            helper.stub_module("poly-test.async", {
+                run = function(fn)
+                    fn()
+                end,
+                system = function(cmd, opts)
+                    table.insert(calls, { cmd = cmd, cwd = opts.cwd })
+                    return { stdout = "artifact" }
+                end,
+            })
+            helper.stub_module("nio", { scheduler = function() end })
+            local launched
+            helper.stub_module("dap", {
+                run = function(config)
+                    launched = config
+                end,
+            })
+            cargo_test = helper.reload("poly-test.lang.rust.cargo")
+            vim.fn.json_decode = function()
+                return {
+                    reason = "compiler-artifact",
+                    executable = "/repo/rust/target/debug/deps/t-1",
+                    profile = { test = true },
+                }
+            end
+            local r = runnable({ "test", "--package", "crate-a", "--lib" }, { "tests::adds", "--exact" })
+            r.args.workspaceRoot = "/repo/rust"
+            support.local_value(cargo_test, "state").last = { kind = "runnable", runnable = r }
+
+            -- when
+            cargo_test.dap_launch_test({ test_type = test_types.TOGGLE_LAST_DEBUG })
+
+            -- then
+            assert.are.equal(1, #calls)
+            assert.are.equal("/repo/rust", calls[1].cwd)
+            assert.are.same(
+                { "cargo", "test", "--package", "crate-a", "--lib", "--no-run", "--message-format=json" },
+                calls[1].cmd
+            )
+            assert.are.equal("/repo/rust/target/debug/deps/t-1", launched.program)
+            assert.are.equal("/repo/rust/crate-a", launched.cwd)
+            helper.clear_stub_modules({ "nio", "dap" })
+        end)
     end)
 end)

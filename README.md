@@ -156,7 +156,8 @@ option replaces the default list.
 
 - `:PolyTest nearest|file|dir|all|modules|all_modules|param` starts a run. `:PolyTest! ...` debugs it.
 - `:PolyTest last|toggle_debug|stop|output|hide_output|load|view|view_on_finish|trouble|diagnostics` are the other
-  actions. `:PolyTest param_num N` sets the iteration index of Java parametrized runs.
+  actions. `:PolyTest param_num N` sets the iteration number (1-based, as in the report) that the prompt of a Java
+  parametrized run shows first.
 - `User PolyTestPrepare` fires when a run starts, before its prompts. `User PolyTestStart` fires when the prompts
   and the `prepare` hooks passed. The data is `{ test_type, is_debug, filetype }`. Use them for your own
   behaviour, for example to stop other Overseer tasks.

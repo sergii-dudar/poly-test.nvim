@@ -77,4 +77,27 @@ describe("poly-test.health", function()
         assert.are.equal(1, #junit_jar_messages())
         assert.matches("^error junit_jar not found: %$HOME/missing%.jar", junit_jar_messages()[1])
     end)
+
+    it("accepts a language without trouble_source (trouble.nvim is optional)", function()
+        -- given
+        package.loaded["poly-test.lang.java"] = nil
+        package.preload["poly-test.lang.java"] = function()
+            local language = support.toy({ id = "java", filetypes = { "java" }, diagnostic_source = "junit" })
+            language.trouble_source = nil
+            return language
+        end
+        helper.reload("poly-test.lang")
+
+        -- when
+        check("$HOME/tools/junit.jar")
+
+        -- then
+        assert.are.same(
+            {},
+            vim.tbl_filter(function(m)
+                return m:find("trouble_source", 1, true) ~= nil
+            end, messages)
+        )
+        assert.is_truthy(vim.tbl_contains(messages, "ok java: java"))
+    end)
 end)
