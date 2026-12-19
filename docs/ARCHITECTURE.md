@@ -329,8 +329,8 @@ running icon in its header (everything is marked only for a run without a scope)
 
 | Function | Description |
 |---|---|
-| `id_to_file(classname, report_dir)` | Strips `$Inner`, derives the module root from `<root>/<target|build>/junit-report`, looks the `com/foo/Bar.java` suffix up in the class index. Falls back to `reef.java.common.java_class_to_proj_path` (first line of a possibly multi-match glob). |
-| class index | One pruned `vim.fs.dir` walk per module root (skips `target build bin out node_modules .git .idea .gradle .mvn`; follows symlinked dirs once). ~8x faster than `glob("**/*.java")` and immune to source copies under `target/` shadowing real files. Duplicate suffixes resolve to the shallowest path. A **miss on a new suffix rebuilds the index once** (test class created after the first run); repeated misses are remembered until `clear_cache()`. |
+| `id_to_file(classname, report_dir)` | Strips `$Inner`, derives the module root from `<root>/<target|build>/junit-report`, looks the `com/foo/Bar.java` suffix up in the class index of the module. Falls back to the same kind of index of the workspace (Neovim's cwd), for a class of another module. |
+| class index | One pruned `vim.fs.dir` walk per module root (skips `target build bin out node_modules .git .idea .gradle .mvn`; follows symlinked dirs once). ~8x faster than `glob("**/*.java")` and immune to source copies under `target/` shadowing real files. Duplicate suffixes resolve to the shallowest path. A file outside `src/<set>/java/` (an Ant or Bazel layout) is kept by its file name and is found by the end of its path (`…/com/foo/Bar.java`), with the same shallowest-path rule. A **miss on a new suffix rebuilds the index once** (test class created after the first run), but not while the index is younger than 5 seconds: the lookups of one report come one after the other, so the unknown classes of a report cost one walk for each root. Misses are remembered until the next rebuild or `clear_cache()`. |
 | `find_test_positions(file, opts)` | `bufadd` + (silent) `bufload`, cached treesitter query over `@Test @ParameterizedTest @TestFactory @CartesianTest @RepeatedTest @TestTemplate`. Returns `{ method -> 0-based line }` and the **outermost** class line. |
 | `id_to_display(id)` | `com.foo.Bar$Inner#m` → group `com.foo`, container `Bar$Inner`, member `m`. |
 | `get_test_report_dir()` | `reef.java.common.get_build_layout(module).report_dir` (maven `target/`, gradle `build/`). |
@@ -344,7 +344,8 @@ method of the same name share one line (last treesitter capture wins).
 
 `run.run(context)` runs inside a nio task (languages open pickers and prompts). It returns `true` when a run
 started that will give a report (`false`: no language, a guard, a dismissed picker, a failed prepare hook, an abort
-command); a rerun from the tree view drops its running marks on `false`.
+command, a direct DAP launch that did not return `true`); a rerun from the tree view drops its running marks on
+`false`.
 
 1. The language of `vim.bo.filetype` (`lang.for_filetype`); a toggle of the last test (`TOGGLE_LAST_DEBUG`) uses
    the language of the last run. None → WARN and stop.
@@ -389,7 +390,7 @@ The report side is the former `LangAdapter` (above). The run side:
 | `build_run_test_cmd(context)` | `poly_test.TestCmd` = `{ cmd, report_dir?, cwd?, scope? }` |
 | `prepare_test_context(context)?` | async prompts before the task; `false, msg` stops the run |
 | `context.dir` | `ALL_DIR_TESTS` of a tree view group: the folder to run (else the folder of the current buffer) |
-| `dap_launch_test(context)?` | direct DAP launch of a debug run; puts `context.env` in the DAP config |
+| `dap_launch_test(context)?` | direct DAP launch of a debug run; puts `context.env` in the DAP config. Returns `true` only when the session started and the language processes a report at its end (Python, JS, Bash, Lua); no value for a failed launch or when no report follows (Rust, Go) |
 | `dap_output_attacher?` | `{ name, match(line), attach(target) }` for a debug task (Java JDWP, C# testhost) |
 | `can_test(context)?` | guard before any prompt |
 | `get_run_report_dir()?` | report dir of a run when the TestCmd has none; without it `get_test_report_dir` (the one of a loaded report) |

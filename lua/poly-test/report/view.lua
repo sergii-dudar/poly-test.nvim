@@ -992,7 +992,6 @@ local function focus_source(file, line)
     return false
 end
 
----@param is_debug boolean|nil
 --- Start a rerun from the view. A run that does not start (a guard, a dismissed picker) gives no report, so the
 --- "running" marks of the view go then.
 ---@param context poly_test.Context
@@ -1004,6 +1003,8 @@ local function start_rerun(context)
     end)
 end
 
+--- Rerun (or debug) what the cursor is on: a test, a container (its file) or a group (its package or folder).
+---@param is_debug boolean|nil
 local function action_rerun(is_debug)
     local info = get_cursor_node()
     if not info then

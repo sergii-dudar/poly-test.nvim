@@ -25,11 +25,21 @@ Known issues from a code review on 2026-12-19. The line numbers refer to commit 
 - [x] A rerun of a `@Nested` container follows the cursor of the source window (`report/view.lua:979`).
 - [x] The running marks can stay after the run ends (`report/view.lua:990`).
 - [x] A test name with a newline breaks the view (`report/view.lua:701`).
+- [ ] An open tree view keeps a result that the core removed, and it mixes the results of two languages
+  (`report/view.lua`, `refresh_if_open`): the view only adds the results of the snapshot to its copy, and it keeps
+  the adapter of the first language. The key `<leader>G` (full refresh) corrects the view. Possible fix: replace the
+  copy with the snapshot and take the adapter of `snapshot.filetype`.
 
 ## DAP
 
 - [x] A failed attach shows no error, and the JVM stays suspended (`overseer/component/poly_test/dap_attach.lua:109`).
 - [x] `dapui.elements.console` is nil when dap-ui is not set up (`overseer/component/poly_test/dap_attach.lua:47`).
+- [ ] `run.run` ends each live DAP session before a run, also a session that is not a test session of the plugin,
+  for example a debug session of the application (`run.lua`, the block before the debug launch). A rule from state
+  ("the last run was a debug run") is not exact: a Rust debug session starts after its build, so it can stay alive.
+  The exact rule: one shared helper starts each direct launch (Rust, Go, Python, JS, Bash, Lua) and records the name
+  of its DAP config, and `run.run` ends only a session with a recorded name. Try each debug launch with its real
+  debug adapter before the merge.
 
 ## Java
 
@@ -38,10 +48,16 @@ Known issues from a code review on 2026-12-19. The line numbers refer to commit 
 - [x] `id_to_file` in a multi-module project can freeze Neovim for seconds (`lang/java/report.lua:243`).
 - [x] The order of the `agents` glob matches decides which jar is used (`lang/java/junit.lua:95`).
 - [x] `:PolyTest param_num` has no effect (`init.lua:180`).
+- [ ] `version_less` selects `1.14` before `1.14.9`: two versions with a different number of parts are not
+  compared as versions (`lang/java/junit.lua`). Possible fix: compare a full version as a list of numbers, where a
+  shorter list that is the start of a longer list is the older version.
 
 ## Go
 
 - [x] The container of a package is only its first test file (`lang/go/report.lua:332`).
+- [ ] The report blocks Neovim about 20 ms for each test file: `resolve_module_root` starts `go env GOMOD` at each
+  call of `id_to_file`, and a container is now a test file (`lang/go/report.lua`). Possible fix: keep the module root
+  of each working folder, and empty that table in `clear_cache`.
 
 ## Lua
 

@@ -581,7 +581,6 @@ local function lua_local_ext()
     end
     return reef_dap_lua.default_extension_path()
 end
-local LUA_LOCAL_DEBUGGER_DIR = lua_local_ext() .. "/debugger"
 
 --- Check whether a busted launcher is safe for local-lua-debugger-vscode.
 ---@param path string
@@ -649,6 +648,7 @@ local function ensure_start_debug_helper()
 end
 
 ---@param context poly_test.Context
+---@return boolean|nil launched true when the session started (a report follows at its end)
 function M.dap_launch_test(context)
     if not busted_available() then
         return
@@ -773,6 +773,7 @@ function M.dap_launch_test(context)
             end)
         end)
     end
+    return true -- the listener above processes the report
 end
 
 --------------------------------------------------------------------------------

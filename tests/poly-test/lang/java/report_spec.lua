@@ -7,6 +7,7 @@ describe("poly-test.lang.java.report", function()
     local java_common
     local walk_entries
     local walk_calls
+    local now_ns
 
     --- Return a no-op logger for Java test-report adapter tests.
     local function logger()
@@ -72,6 +73,11 @@ describe("poly-test.lang.java.report", function()
         end
         vim.uv.fs_realpath = function(path)
             return path
+        end
+        -- A clock that the spec moves: an index younger than 5 seconds is not built again for a miss.
+        now_ns = 0
+        vim.uv.hrtime = function()
+            return now_ns
         end
         vim.split = vim.split
             or function(s, sep)
@@ -184,22 +190,77 @@ describe("poly-test.lang.java.report", function()
         assert.is_not_nil(java_lang.id_to_file("com.acme.FooTest", "/repo/service/target/junit-report"))
         assert.are.equal(1, walk_calls)
 
-        -- when: a new test class appears on disk
+        -- when: a new test class appears on disk, and a later report asks for it
         walk_entries = {
             { "src/test/java/com/acme/FooTest.java", "file" },
             { "src/test/java/com/acme/NewTest.java", "file" },
         }
+        now_ns = now_ns + 6e9
         local found = java_lang.id_to_file("com.acme.NewTest", "/repo/service/target/junit-report")
 
         -- then: one rebuild resolved it
         assert.are.equal("/repo/service/src/test/java/com/acme/NewTest.java", found)
         assert.are.equal(2, walk_calls)
 
-        -- and: a genuinely missing class triggers one rebuild of the report project index and one build of the
-        -- workspace index (the fallback), not one walk per lookup
+        -- and: in a later report, a genuinely missing class triggers one rebuild of the report project index and
+        -- one build of the workspace index (the fallback), not one walk per lookup
+        now_ns = now_ns + 6e9
         assert.is_nil(java_lang.id_to_file("com.acme.GhostTest", "/repo/service/target/junit-report"))
         assert.is_nil(java_lang.id_to_file("com.acme.GhostTest", "/repo/service/target/junit-report"))
         assert.are.equal(4, walk_calls)
+    end)
+
+    it("does not build a new index again for the unknown classes of one report", function()
+        -- given: the first class of the report builds the index of the report project
+        walk_entries = { { "src/test/java/com/acme/FooTest.java", "file" } }
+        assert.is_not_nil(java_lang.id_to_file("com.acme.FooTest", "/repo/service/target/junit-report"))
+        assert.are.equal(1, walk_calls)
+
+        -- when: the same report has two classes that no index holds (for example Kotlin test classes)
+        assert.is_nil(java_lang.id_to_file("com.acme.GhostATest", "/repo/service/target/junit-report"))
+        assert.is_nil(java_lang.id_to_file("com.acme.GhostBTest", "/repo/service/target/junit-report"))
+
+        -- then: only the first build of the workspace index (the fallback) was added
+        assert.are.equal(2, walk_calls)
+
+        -- and: a later report starts no walk for them (the misses are remembered)
+        now_ns = now_ns + 6e9
+        assert.is_nil(java_lang.id_to_file("com.acme.GhostATest", "/repo/service/target/junit-report"))
+        assert.is_nil(java_lang.id_to_file("com.acme.GhostBTest", "/repo/service/target/junit-report"))
+        assert.are.equal(2, walk_calls)
+    end)
+
+    it("finds a class outside src/<set>/java by the end of its path", function()
+        -- given: an Ant style source folder, and a class of the same name in another package
+        walk_entries = {
+            { "test/org/other/FooTest.java", "file" },
+            { "test/com/acme/FooTest.java", "file" },
+        }
+
+        -- when
+        local file = java_lang.id_to_file("com.acme.FooTest", "/repo/service/target/junit-report")
+
+        -- then
+        assert.are.equal("/repo/service/test/com/acme/FooTest.java", file)
+        assert.are.equal(1, walk_calls)
+    end)
+
+    it("prefers the source layout, then the shallowest path, for a class outside the source layout", function()
+        -- given: walk order is filesystem order, the choice must not depend on it
+        walk_entries = {
+            { "legacy/copy/test/com/acme/FooTest.java", "file" },
+            { "test/com/acme/FooTest.java", "file" },
+            { "scratch/com/acme/BarTest.java", "file" },
+            { "src/test/java/com/acme/BarTest.java", "file" },
+        }
+
+        -- when
+        local foo = java_lang.id_to_file("com.acme.FooTest", "/repo/service/target/junit-report")
+        local bar = java_lang.id_to_file("com.acme.BarTest", "/repo/service/target/junit-report")
+
+        -- then
+        assert.are.equal("/repo/service/test/com/acme/FooTest.java", foo)
+        assert.are.equal("/repo/service/src/test/java/com/acme/BarTest.java", bar)
     end)
 
     it("falls back to the class index of the workspace when the report project index has no match", function()

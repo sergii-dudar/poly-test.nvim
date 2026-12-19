@@ -420,9 +420,6 @@ local function classify_file(packages, file_path)
     return nil, nil
 end
 
---- Build (or rebuild) the workspace index: container_id -> file_path
---- plus per-file test positions cache.
----@param workspace_root string
 --- The change counter of the loaded buffer of a file (nil when it is not loaded): the index keeps it, to read a
 --- file again after a change (stale rows put signs on wrong lines or past the end of the buffer).
 ---@param file_path string
@@ -435,6 +432,9 @@ local function buffer_tick(file_path)
     return vim.api.nvim_buf_get_changedtick(bufnr)
 end
 
+--- Build (or rebuild) the workspace index: container_id -> file_path
+--- plus per-file test positions cache.
+---@param workspace_root string
 local function build_index(workspace_root)
     local cached = index_cache[workspace_root]
     if cached then

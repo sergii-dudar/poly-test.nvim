@@ -90,7 +90,9 @@
 ---@field build_run_test_cmd fun(context: poly_test.Context): poly_test.TestCmd
 ---@field prepare_test_context? fun(context: poly_test.Context): boolean, string|nil  Async-friendly hook before the
 ---                                 task (pickers, prompts); false stops the run (the string is shown as WARN).
----@field dap_launch_test? fun(context: poly_test.Context)  Direct DAP launch of a debug test run (no task).
+---@field dap_launch_test? fun(context: poly_test.Context): boolean|nil  Direct DAP launch of a debug test run (no
+---                                 task). Returns true only when the session started and the language processes a
+---                                 report at its end; no value for a failed launch or when no report follows.
 ---@field dap_output_attacher? poly_test.DapOutputAttacher  Attach from the output of a debug test task.
 ---@field can_test? fun(context: poly_test.Context): boolean, string|nil  Guard before any prompt (e.g. "cursor
 ---                                 is not in a test"); false stops the run (the string is shown as WARN).

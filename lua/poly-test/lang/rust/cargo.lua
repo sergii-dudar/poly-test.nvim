@@ -476,7 +476,6 @@ local function compile_and_locate_test_binary(runnable)
 
     -- Inside a nio task: wait for the build without blocking Neovim (a build can take many seconds).
     local sysobj = nio_util.system(cmd, { cwd = cwd, text = true })
-    require("nio").scheduler()
     local out = (sysobj and sysobj.stdout) or ""
 
     local binary

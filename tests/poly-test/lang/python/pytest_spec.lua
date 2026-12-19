@@ -64,4 +64,56 @@ describe("poly-test.lang.python.pytest", function()
         -- then
         assert.are.same({ "/p/tests/unit" }, selection)
     end)
+
+    describe("a debug launch", function()
+        local dap
+        local toggle = require("poly-test.test-type").TOGGLE_LAST_DEBUG
+
+        before_each(function()
+            dap = support.dap()
+            dap.listeners = { after = { event_terminated = {} } }
+            helper.stub_module("dap", dap)
+            -- the last test, so the launch needs no buffer and no Tree-sitter
+            support.local_value(pytest, "state").last = { paths = { "/p1/tests/test_a.py" }, root = "/p1" }
+        end)
+
+        after_each(function()
+            helper.clear_stub_modules({ "dap" })
+        end)
+
+        it("returns true after the launch, because its listener processes the report", function()
+            -- given: python and pytest are present
+            require("poly-test.config").setup({ languages = { python = { python_bin = "/venv/bin/python" } } })
+            vim.fn.executable = function(path)
+                return path == "/venv/bin/python" and 1 or 0
+            end
+            vim.fn.systemlist = function()
+                return {}
+            end
+            vim.v = vim.v or {}
+            vim.v.shell_error = 0
+
+            -- when
+            local launched = pytest.dap_launch_test({ test_type = toggle })
+
+            -- then
+            assert.is_true(launched)
+            assert.are.equal("Pytest: Debug test", vim._test_state.dap_calls[1].run.name)
+            assert.is_function(dap.listeners.after.event_terminated["python-test-report-reload"])
+        end)
+
+        it("returns no value when the launch does not start", function()
+            -- given: no python interpreter
+            vim.fn.executable = function()
+                return 0
+            end
+
+            -- when
+            local launched = pytest.dap_launch_test({ test_type = toggle })
+
+            -- then
+            assert.is_nil(launched)
+            assert.are.same({}, vim._test_state.dap_calls)
+        end)
+    end)
 end)

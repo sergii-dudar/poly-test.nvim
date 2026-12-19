@@ -212,7 +212,6 @@ describe("poly-test.lang.rust.cargo", function()
                     return { stdout = "artifact" }
                 end,
             })
-            helper.stub_module("nio", { scheduler = function() end })
             local launched
             helper.stub_module("dap", {
                 run = function(config)
@@ -243,7 +242,7 @@ describe("poly-test.lang.rust.cargo", function()
             )
             assert.are.equal("/repo/rust/target/debug/deps/t-1", launched.program)
             assert.are.equal("/repo/rust/crate-a", launched.cwd)
-            helper.clear_stub_modules({ "nio", "dap" })
+            helper.clear_stub_modules({ "dap" })
         end)
     end)
 end)

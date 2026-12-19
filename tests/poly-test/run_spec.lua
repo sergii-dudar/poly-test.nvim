@@ -413,6 +413,24 @@ describe("poly-test.run", function()
             assert.is_true(run.run({ test_type = test_types.FILE_TESTS }))
         end)
 
+        it("tells that a direct DAP debug run started only when the language returns true", function()
+            -- given: a launch that gives a report at the end of its session
+            toy.dap_launch_test = function()
+                return true
+            end
+
+            -- when / then
+            assert.is_true(run.run({ test_type = test_types.CURRENT_TEST, is_debug = true }))
+
+            -- a failed launch, or a language with no report after a debug session, returns no value
+            toy.dap_launch_test = function() end
+            assert.is_false(run.run({ test_type = test_types.CURRENT_TEST, is_debug = true }))
+
+            -- and: the run is the last run in the two cases (a toggle or a rerun of it stays possible)
+            assert.is_true(run.last().is_debug)
+            assert.is_nil(run.last().task)
+        end)
+
         it("goes back to the place of the key press when the user moved during the prompts", function()
             -- given: the cursor is on line 5 at the key press, the prompts (a build) take a while
             state.valid_windows = { [100] = true }

@@ -119,4 +119,58 @@ describe("poly-test.lang.bash.bashunit", function()
         -- then
         assert.are.same({ paths = "/p/tests/unit" }, selection)
     end)
+
+    describe("a debug launch", function()
+        local dap
+        local toggle = require("poly-test.test-type").TOGGLE_LAST_DEBUG
+
+        before_each(function()
+            dap = support.dap()
+            dap.listeners = { after = { event_terminated = {} } }
+            helper.stub_module("dap", dap)
+            vim.fn.exepath = function()
+                return ""
+            end
+            -- the last test, so the launch needs no buffer and no Tree-sitter
+            support.local_value(bashunit, "state").last =
+                { paths = { "/p1/tests/a_test.sh" }, filetype = "sh", root = "/p1" }
+        end)
+
+        after_each(function()
+            helper.clear_stub_modules({ "dap" })
+        end)
+
+        it("returns true after the launch, because its listener processes the report", function()
+            -- given: bashunit is present
+            require("poly-test.config").setup({ languages = { bash = { bashunit_bin = "/opt/bashunit" } } })
+            vim.fn.executable = function(path)
+                return path == "/opt/bashunit" and 1 or 0
+            end
+
+            -- when
+            local launched = bashunit.dap_launch_test({ test_type = toggle })
+
+            -- then
+            assert.is_true(launched)
+            local config = vim._test_state.dap_calls[1].run
+            assert.are.equal("Bashunit: Debug test", config.name)
+            assert.are.equal("/opt/bashunit", config.program)
+            assert.is_function(dap.listeners.after.event_terminated["bash-test-report-reload"])
+        end)
+
+        it("returns no value when the launch does not start", function()
+            -- given: no bashunit
+            require("poly-test.config").setup({})
+            vim.fn.executable = function()
+                return 0
+            end
+
+            -- when
+            local launched = bashunit.dap_launch_test({ test_type = toggle })
+
+            -- then
+            assert.is_nil(launched)
+            assert.are.same({}, vim._test_state.dap_calls)
+        end)
+    end)
 end)

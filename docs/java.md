@@ -75,7 +75,8 @@ A file under `src/test/` or a class with test methods counts as a test file.
 The report side reads `TEST-*.xml`, merges the iterations of a parametrized test into one result, keeps nested
 classes apart (`com.acme.FooTest$Inner#test`), and takes the error line from the stack trace. A class index of
 each module maps a class to its file; a class that is not in the module of the report comes from the same kind of
-index of the workspace (Neovim's cwd). [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
+index of the workspace (Neovim's cwd). The index knows the Maven and Gradle layout (`src/<set>/java/`); a file in
+another source folder is found by the end of its path. [ARCHITECTURE.md](ARCHITECTURE.md) has the details.
 
 ## Files
 

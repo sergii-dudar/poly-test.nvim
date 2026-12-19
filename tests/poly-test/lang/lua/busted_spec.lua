@@ -78,4 +78,71 @@ describe("poly-test.lang.lua.busted", function()
         assert.are.equal(report_dir_for("/p1"), report_dir)
         assert.matches("^cd '?/p1'? ", cmd[3])
     end)
+
+    describe("a debug launch", function()
+        local dap
+        local toggle = require("poly-test.test-type").TOGGLE_LAST_DEBUG
+
+        --- Replace a local function of the module (the ones that read the machine: PATH, the launcher, files).
+        local function set_local(name, value)
+            local _, holder, index = support.local_value(busted, name)
+            debug.setupvalue(holder, index, value)
+        end
+
+        before_each(function()
+            dap = support.dap()
+            dap.listeners = { after = { event_terminated = {} } }
+            helper.stub_module("dap", dap)
+            require("reef.dap.lua").ensure_adapter = function()
+                return true
+            end
+            set_local("find_dap_busted_bin", function()
+                return "/usr/bin/busted"
+            end)
+            set_local("ensure_start_debug_helper", function()
+                return "/cache/start-debug.lua"
+            end)
+            set_local("busted_args", function(opts)
+                return { "--filter=" .. tostring(opts.filter) }
+            end)
+            -- the last test, so the launch needs no buffer and no Tree-sitter
+            support.local_value(busted, "state").last =
+                { kind = "single", spec_paths = { "/p1/spec/a_spec.lua" }, filter = "adds", project_root = "/p1" }
+        end)
+
+        after_each(function()
+            helper.clear_stub_modules({ "dap" })
+        end)
+
+        it("returns true after the launch, because its listener processes the report", function()
+            -- given: busted is present
+            set_local("busted_available", function()
+                return true
+            end)
+
+            -- when
+            local launched = busted.dap_launch_test({ test_type = toggle })
+
+            -- then
+            assert.is_true(launched)
+            local config = vim._test_state.dap_calls[1].run
+            assert.are.equal("local-lua", config.type)
+            assert.are.equal("/p1", config.cwd)
+            assert.is_not_nil(next(dap.listeners.after.event_terminated))
+        end)
+
+        it("returns no value when the launch does not start", function()
+            -- given: no busted
+            set_local("busted_available", function()
+                return false
+            end)
+
+            -- when
+            local launched = busted.dap_launch_test({ test_type = toggle })
+
+            -- then
+            assert.is_nil(launched)
+            assert.are.same({}, vim._test_state.dap_calls)
+        end)
+    end)
 end)

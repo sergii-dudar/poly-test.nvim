@@ -211,7 +211,8 @@ end
 --- Start a test run of the current buffer. Must run inside a nio task (languages open pickers and prompts).
 ---@param context poly_test.Context
 ---@return boolean started a run started that will give a report; false when nothing runs (no language, a guard, a
----dismissed picker, a failed prepare hook, an abort command) or a direct DAP launch of the language returned false
+---dismissed picker, a failed prepare hook, an abort command) or a direct DAP launch of the language did not return
+---true (the launch failed, or the language gives no report after a debug session)
 function M.run(context)
     local place = key_press_place()
     local filetype = vim.bo.filetype
@@ -271,7 +272,9 @@ function M.run(context)
             -- No overseer task gets the `env` hook here (task_spec): the language puts it in its DAP config.
             local env = opts.env and opts.env(context)
             context.env = type(env) == "table" and not vim.tbl_isempty(env) and env or nil
-            local launched = language.dap_launch_test(context) ~= false
+            -- Only `true` means "a report follows": a language that returns no value (a failed launch, or no report
+            -- after the debug session) must not keep the "running" marks of a rerun from the tree view.
+            local launched = language.dap_launch_test(context) == true
             last_run = { language_id = language.id, filetype = filetype, is_debug = true, task = nil }
             return launched
         end

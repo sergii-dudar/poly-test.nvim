@@ -27,7 +27,9 @@ If `dlv` is missing, debug-test keymaps will print an install hint.
   into `test_report.TestResult` records keyed `<package-import-path>#<TestFn>`. The report side then gives each
   test file its own container: `<package-import-path>/<file name>#<TestFn>`, with the file of the test function
   from the index (`go list` + Tree-sitter). The tree view shows package → file → test, and the signs go to the
-  correct file. A test that the index does not know yet keeps the package container.
+  correct file. For a test that the index does not know (written after the first report, also in a new test
+  file), the report side reads the `*_test.go` files of that package again, one time for each report. A test
+  that is still unknown then (a new package) keeps the package container.
 
 * Subtests (`t.Run("name", ...)`) are aggregated under the parent test as
   multiple `invocations` — same approach used for Rust parametrized cases.

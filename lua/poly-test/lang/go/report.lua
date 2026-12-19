@@ -236,8 +236,6 @@ local function parse_test_fns(file_path, opts)
     return results, container_line
 end
 
---- Build (or rebuild) the workspace index.
----@param module_root string
 --- The change counter of the loaded buffer of a file (nil when it is not loaded): the index keeps it, to read a
 --- file again after a change (stale rows put signs on wrong lines or past the end of the buffer).
 ---@param file_path string
@@ -250,6 +248,75 @@ local function buffer_tick(file_path)
     return vim.api.nvim_buf_get_changedtick(bufnr)
 end
 
+--- Read the test files of one package and put them in the index: the positions of each file, the container of
+--- each file with tests, and the file of each test function. Used for the first build (the files of `go list`)
+--- and to read one package again (the files of its folder).
+---@param idx table the index of the module (see `index_cache`)
+---@param import_path string
+---@param test_files string[] paths of the `*_test.go` files of the package
+local function index_package(idx, import_path, test_files)
+    local fn_to_file = idx.fn_to_file[import_path] or {}
+    idx.fn_to_file[import_path] = fn_to_file
+
+    local read = {} -- file -> the positions of this read
+    local order = {} -- the files in the order of `test_files`
+    local first_file
+    for _, f in ipairs(test_files) do
+        local abs = vim.fn.fnamemodify(f, ":p")
+        local tests, container_line = parse_test_fns(abs, { silent = true })
+        local fn_positions = {}
+        for _, t in ipairs(tests) do
+            fn_positions[t.fn_name] = t.line
+        end
+        read[abs] = fn_positions
+        order[#order + 1] = abs
+        -- A file that lost its last test keeps no old positions.
+        if #tests > 0 or idx.positions_by_file[abs] then
+            idx.positions_by_file[abs] = {
+                positions = fn_positions,
+                container_line = container_line,
+                tick = buffer_tick(abs),
+            }
+        end
+        if #tests > 0 then
+            first_file = first_file or abs
+            -- the container of one test file (the ids of parse_results)
+            idx.container_files[import_path .. "/" .. vim.fn.fnamemodify(abs, ":t")] = abs
+        end
+    end
+
+    -- A function keeps its file while that file declares it: the folder can hold a file that a build constraint
+    -- excludes, with a function of the same name. A new or moved function gets the first file that declares it.
+    for _, abs in ipairs(order) do
+        for fn_name in pairs(read[abs]) do
+            local known = fn_to_file[fn_name]
+            if not (known and read[known] and read[known][fn_name] ~= nil) then
+                fn_to_file[fn_name] = abs
+            end
+        end
+    end
+
+    -- the container of the package (a test that the index does not know) stays on its first test file
+    idx.container_files[import_path] = idx.container_files[import_path] or first_file
+end
+
+--- The `*_test.go` files in the folder of a package, in text order. `_` and `.` files are not Go files.
+---@param dir string
+---@return string[]
+local function package_test_files(dir)
+    local files = {}
+    for name, ftype in vim.fs.dir(dir) do
+        if ftype ~= "directory" and name:sub(-8) == "_test.go" and not name:match("^[_.]") then
+            files[#files + 1] = dir .. "/" .. name
+        end
+    end
+    table.sort(files)
+    return files
+end
+
+--- Build (or rebuild) the workspace index.
+---@param module_root string
+---@return table idx the index of the module (see `index_cache`)
 local function build_index(module_root)
     local cached = index_cache[module_root]
     if cached then
@@ -258,16 +325,18 @@ local function build_index(module_root)
 
     local t0 = vim.uv.hrtime()
     local packages = go_list_packages(module_root)
-    local pkg_dirs = {}
-    local container_files = {}
-    local fn_to_file = {}
-    local positions_by_file = {}
+    local idx = {
+        pkg_dirs = {},
+        container_files = {},
+        fn_to_file = {},
+        positions_by_file = {},
+    }
 
     for _, pkg in ipairs(packages) do
         local import_path = pkg.ImportPath
         local dir = pkg.Dir
         if import_path and dir then
-            pkg_dirs[import_path] = dir
+            idx.pkg_dirs[import_path] = dir
             -- Collect *_test.go files from this package (TestGoFiles + XTestGoFiles).
             local test_files = {}
             for _, f in ipairs(pkg.TestGoFiles or {}) do
@@ -276,32 +345,7 @@ local function build_index(module_root)
             for _, f in ipairs(pkg.XTestGoFiles or {}) do
                 table.insert(test_files, dir .. "/" .. f)
             end
-            local first_file
-            for _, f in ipairs(test_files) do
-                local abs = vim.fn.fnamemodify(f, ":p")
-                local tests, container_line = parse_test_fns(abs, { silent = true })
-                if #tests > 0 then
-                    if not first_file then
-                        first_file = abs
-                    end
-                    local fn_positions = {}
-                    fn_to_file[import_path] = fn_to_file[import_path] or {}
-                    for _, t in ipairs(tests) do
-                        fn_positions[t.fn_name] = t.line
-                        fn_to_file[import_path][t.fn_name] = abs
-                    end
-                    positions_by_file[abs] = {
-                        positions = fn_positions,
-                        container_line = container_line,
-                        tick = buffer_tick(abs),
-                    }
-                    -- the container of one test file (the ids of parse_results)
-                    container_files[import_path .. "/" .. vim.fn.fnamemodify(abs, ":t")] = abs
-                end
-            end
-            if first_file then
-                container_files[import_path] = first_file
-            end
+            index_package(idx, import_path, test_files)
         end
     end
 
@@ -309,21 +353,34 @@ local function build_index(module_root)
         string.format(
             "[perf go_index] %s pkgs=%d files=%d build=%.1fms",
             module_root,
-            vim.tbl_count(pkg_dirs),
-            vim.tbl_count(positions_by_file),
+            vim.tbl_count(idx.pkg_dirs),
+            vim.tbl_count(idx.positions_by_file),
             (vim.uv.hrtime() - t0) / 1e6
         )
     )
 
-    cached = {
-        pkg_dirs = pkg_dirs,
-        container_files = container_files,
-        fn_to_file = fn_to_file,
-        positions_by_file = positions_by_file,
-        built_at = vim.uv.hrtime(),
-    }
-    index_cache[module_root] = cached
-    return cached
+    idx.built_at = vim.uv.hrtime()
+    index_cache[module_root] = idx
+    return idx
+end
+
+--- Read again the test files of each package that has a test function the index does not know (written after the
+--- index was built, also in a new test file): one read of a package for each report. Done before any id is built,
+--- because the read can also give a moved function its new file.
+---@param idx table the index of the module
+---@param raw table<string, poly_test.TestResult> the results by "<package>#<TestFn>"
+local function refresh_unknown_packages(idx, raw)
+    local refreshed = {}
+    for id in pairs(raw) do
+        local import_path, fn_name = id:match("^(.+)#(.+)$")
+        local dir = import_path and idx.pkg_dirs[import_path]
+        local known = import_path and idx.fn_to_file[import_path] and idx.fn_to_file[import_path][fn_name]
+        if dir and not known and not refreshed[import_path] then
+            refreshed[import_path] = true
+            log.info("go index: unknown test " .. fn_name .. ", reading the test files of " .. import_path .. " again")
+            index_package(idx, import_path, package_test_files(dir))
+        end
+    end
 end
 
 ---@param dirs string[]
@@ -333,12 +390,16 @@ function M.parse_results(dirs)
 
     -- One container for each test file: "<package>#<TestFn>" becomes "<package>/<file name>#<TestFn>", with the file
     -- of the test function from the index (the core maps a container to one file, and a package spans several test
-    -- files). A test the index does not know (a new file) keeps the package container.
+    -- files). A test written after the index was built: the index reads its package again first
+    -- (`refresh_unknown_packages`). A test that is still unknown then (a new package, a function that Tree-sitter
+    -- does not find) keeps the package container.
     local module_root = resolve_module_root(dirs and dirs[1])
     if not module_root then
         return raw
     end
-    local fn_to_file = build_index(module_root).fn_to_file
+    local idx = build_index(module_root)
+    refresh_unknown_packages(idx, raw)
+    local fn_to_file = idx.fn_to_file
     local results = {}
     for id, result in pairs(raw) do
         local package, fn = id:match("^(.+)#(.+)$")

@@ -44,4 +44,56 @@ describe("poly-test.lang.js.jest", function()
         -- then
         assert.are.same({ targets = { "/p/tests/unit" }, filtered = false }, selection)
     end)
+
+    describe("a debug launch", function()
+        local dap
+        local toggle = require("poly-test.test-type").TOGGLE_LAST_DEBUG
+
+        before_each(function()
+            dap = support.dap()
+            dap.listeners = { after = { event_terminated = {} } }
+            helper.stub_module("dap", dap)
+            -- the last test, so the launch needs no buffer and no Tree-sitter
+            support.local_value(jest, "state").last =
+                { targets = { "/p1/tests/a.test.js" }, filtered = false, filetype = "javascript", root = "/p1" }
+        end)
+
+        after_each(function()
+            helper.clear_stub_modules({ "dap" })
+        end)
+
+        it("returns true after the launch, because its listener processes the report", function()
+            -- given: jest is in the project
+            vim.fn.executable = function(path)
+                return path == "/p1/node_modules/.bin/jest" and 1 or 0
+            end
+            vim.fn.filereadable = function(path)
+                return path == "/p1/node_modules/jest/bin/jest.js" and 1 or 0
+            end
+
+            -- when
+            local launched = jest.dap_launch_test({ test_type = toggle })
+
+            -- then
+            assert.is_true(launched)
+            local config = vim._test_state.dap_calls[1].run
+            assert.are.equal("Jest: Debug test", config.name)
+            assert.are.equal("/p1/node_modules/jest/bin/jest.js", config.program)
+            assert.is_function(dap.listeners.after.event_terminated["js-test-report-reload"])
+        end)
+
+        it("returns no value when the launch does not start", function()
+            -- given: no jest
+            vim.fn.executable = function()
+                return 0
+            end
+
+            -- when
+            local launched = jest.dap_launch_test({ test_type = toggle })
+
+            -- then
+            assert.is_nil(launched)
+            assert.are.same({}, vim._test_state.dap_calls)
+        end)
+    end)
 end)

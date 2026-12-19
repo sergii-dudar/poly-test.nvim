@@ -173,6 +173,30 @@ describe("poly-test.async", function()
         assert.are.same(chunks, rendered)
     end)
 
+    it("runs a command with a callback that goes on in the main loop", function()
+        -- given
+        local captured
+        local scheduled = 0
+        vim.schedule_wrap = function(fn)
+            return function(...)
+                scheduled = scheduled + 1
+                return fn(...)
+            end
+        end
+        vim.system = function(cmd, opts, on_exit)
+            captured = { cmd = cmd, opts = opts }
+            on_exit({ code = 0, stdout = "built" })
+        end
+
+        -- when
+        local result = nio_util.system({ "cargo", "test" }, { cwd = "/repo" })
+
+        -- then
+        assert.are.same({ code = 0, stdout = "built" }, result)
+        assert.are.same({ cmd = { "cargo", "test" }, opts = { cwd = "/repo" } }, captured)
+        assert.are.equal(1, scheduled)
+    end)
+
     it("delegates run to nio.run", function()
         -- given
         local callback = function() end

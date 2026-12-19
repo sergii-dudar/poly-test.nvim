@@ -42,9 +42,19 @@ end
 
 -- project_root -> { "com/foo/Bar.java" -> "/abs/path/to/com/foo/Bar.java" }
 local class_index_cache = {}
+-- project_root -> { "Bar.java" -> { "/abs/path/to/com/foo/Bar.java", ... } }: the files outside `src/<set>/java/`
+-- (an Ant or Bazel layout), by file name. A class that `class_index_cache` does not hold is searched here by the
+-- end of its path.
+local class_index_others = {}
 -- project_root -> { "com/foo/Bar.java" -> true }: suffixes looked up and NOT found since the
 -- last index build. Prevents a rebuild walk on every run for a genuinely unknown class.
 local class_index_misses = {}
+-- project_root -> `vim.uv.hrtime()` of the last index build
+local class_index_built_at = {}
+
+-- An index younger than this is not built again for a miss. The lookups of one report come one after the other, so
+-- a second walk finds the same files; a class created later is looked up by a later report.
+local REBUILD_MIN_AGE_NS = 5 * 1e9
 
 local _test_query
 local function test_query()
@@ -146,32 +156,44 @@ local function walk_java_files(root, on_file, visited)
     end
 end
 
+--- Deterministic choice between two files of the same class (nested modules): the shallowest path, then the
+--- lexicographically smallest, regardless of filesystem iteration order.
+---@param abs string
+---@param current string|nil the choice so far
+---@return boolean
+local function is_better_path(abs, current)
+    return not current
+        or path_depth(abs) < path_depth(current)
+        or (path_depth(abs) == path_depth(current) and abs < current)
+end
+
 --- One pruned filesystem walk per project root, indexed by Java source-layout suffix
 --- ("com/foo/Bar.java"). Replaces N recursive globs with N hash lookups.
 --- Covers Maven/Gradle conventions (src/main/java, src/test/java, src/integTest/java)
 --- including multi-module layouts since the prefix can match anywhere in the path.
+--- A file outside `src/<set>/java/` (an Ant or Bazel layout) goes to `class_index_others`, by its file name.
 ---@param project_root string
 ---@return table<string, string>
 local function build_class_index(project_root)
     local t0 = vim.uv.hrtime()
     local index = {}
+    local others = {}
     walk_java_files(project_root, function(rel, abs)
         local suffix = ("/" .. rel):match("/src/[^/]+/java/(.+)$")
         if suffix then
-            local current = index[suffix]
-            -- Deterministic on duplicates (nested modules): prefer the shallowest path, then
-            -- the lexicographically smallest, regardless of filesystem iteration order.
-            if
-                not current
-                or path_depth(abs) < path_depth(current)
-                or (path_depth(abs) == path_depth(current) and abs < current)
-            then
+            if is_better_path(abs, index[suffix]) then
                 index[suffix] = abs
             end
+        else
+            local name = vim.fs.basename(abs)
+            others[name] = others[name] or {}
+            table.insert(others[name], abs)
         end
     end)
     class_index_cache[project_root] = index
+    class_index_others[project_root] = others
     class_index_misses[project_root] = {}
+    class_index_built_at[project_root] = vim.uv.hrtime()
     log.info(
         string.format(
             "[perf class_index] %s entries=%d build=%.1fms",
@@ -183,26 +205,50 @@ local function build_class_index(project_root)
     return index
 end
 
+--- The file of a class in the built index of a project root: by its source-layout suffix, else (a file outside
+--- `src/<set>/java/`) the file whose path ends with the suffix. Several such files: see `is_better_path`.
+---@param project_root string
+---@param suffix string "com/foo/Bar.java"
+---@return string|nil
+local function find_in_index(project_root, suffix)
+    local hit = class_index_cache[project_root][suffix]
+    if hit then
+        return hit
+    end
+    local tail = "/" .. suffix
+    local best
+    for _, abs in ipairs(class_index_others[project_root][vim.fs.basename(suffix)] or {}) do
+        if abs:sub(-#tail) == tail and is_better_path(abs, best) then
+            best = abs
+        end
+    end
+    return best
+end
+
 --- Resolve a source-layout suffix through the project's class index, building the index on
 --- first use. A miss on a suffix not seen before triggers ONE rebuild: the index may predate
---- a test class created after the first run of the session.
+--- a test class created after the first run of the session. An index younger than `REBUILD_MIN_AGE_NS` is not
+--- built again (the miss is remembered), so the unknown classes of one report cost one walk, not one walk each.
 ---@param project_root string
 ---@param suffix string
 ---@return string|nil
 local function index_lookup(project_root, suffix)
-    local index = class_index_cache[project_root]
-    if index then
-        local hit = index[suffix]
+    if class_index_cache[project_root] then
+        local hit = find_in_index(project_root, suffix)
         if hit then
             return hit
         end
         if class_index_misses[project_root][suffix] then
             return nil
         end
+        if vim.uv.hrtime() - class_index_built_at[project_root] < REBUILD_MIN_AGE_NS then
+            class_index_misses[project_root][suffix] = true
+            return nil
+        end
         log.info("class index miss for " .. suffix .. ", rebuilding index of " .. project_root)
     end
-    index = build_class_index(project_root)
-    local hit = index[suffix]
+    build_class_index(project_root)
+    local hit = find_in_index(project_root, suffix)
     if not hit then
         class_index_misses[project_root][suffix] = true
     end
@@ -211,7 +257,9 @@ end
 
 function M.clear_cache()
     class_index_cache = {}
+    class_index_others = {}
     class_index_misses = {}
+    class_index_built_at = {}
     _test_query = nil
 end
 

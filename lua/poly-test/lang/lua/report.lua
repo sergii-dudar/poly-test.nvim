@@ -238,10 +238,11 @@ end
 -- test names against describe-chain prefixes captured by treesitter.
 local members_by_file = {}
 
---- Get dynamic_groups for a file by triggering a treesitter walk.
+--- Get the dynamic groups and the literal tests of a file by triggering a treesitter walk.
 --- Used by parse_results to know which describe chains have dynamic it() bodies.
 ---@param file_path string
----@return { chain: string, line: number }[]
+---@return { chain: string, line: number }[] dynamic_groups
+---@return table<string, boolean> literal the literal tests of the file, by encoded member name
 local function dynamic_groups_for_file(file_path)
     if vim.fn.filereadable(file_path) ~= 1 then
         return {}, {}

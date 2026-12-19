@@ -34,11 +34,13 @@ end, 3)
 M.multi_select = nio.wrap(reef_picker.multi_select, 3)
 
 --- Run a command and wait for its end without blocking Neovim (inside a nio task): `vim.system` with a callback.
+--- The task goes on in the main loop, not in the fast event of that callback, so the caller can use `vim.api` and
+--- `vim.fn` immediately.
 ---@param cmd string[]
 ---@param opts? vim.SystemOpts
 ---@return vim.SystemCompleted
 M.system = nio.wrap(function(cmd, opts, callback)
-    vim.system(cmd, opts, callback)
+    vim.system(cmd, opts, vim.schedule_wrap(callback))
 end, 3)
 
 M.run = nio.run

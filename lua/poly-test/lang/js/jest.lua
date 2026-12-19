@@ -68,11 +68,12 @@ local function find_project_root(start)
     return nil
 end
 
----@return string
 -- The project root of the last test while a toggle of it (`TOGGLE_LAST_DEBUG`) builds its command or debug launch:
 -- the current buffer can belong to another project.
 local toggle_root
 
+--- The project root of the current buffer; during a toggle of the last test, the root of that test.
+---@return string
 function M.project_root()
     if toggle_root then
         return toggle_root
@@ -595,9 +596,11 @@ local function dap_launch_test(context)
         skipFiles = { "<node_internals>/**", "**/node_modules/**" },
         resolveSourceMapLocations = { root .. "/**", "!**/node_modules/**" },
     })
+    return true -- the session-end listener processes the report
 end
 
 ---@param context poly_test.Context
+---@return boolean|nil launched true when the session started (a report follows at its end)
 function M.dap_launch_test(context)
     return with_toggle_root(context, dap_launch_test)
 end
