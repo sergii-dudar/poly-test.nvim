@@ -283,30 +283,20 @@ local function build_workspace_cmd(opts)
     return cmd
 end
 
---- Build a chained shell command running tests for several packages, each
---- writing its own junit.xml under that package's target dir.
+--- Build one nextest command for several packages (`-p a -p b`). nextest writes a single junit.xml in the target dir
+--- of the workspace, so one run keeps the results of every package (a run per package overwrote them).
 ---@param packages { name: string, path: string }[]
----@return string|nil cmd_string, string[] report_dirs
+---@return string[]|nil cmd
 local function build_multi_package_cmd(packages)
     if not packages or #packages == 0 then
-        return nil, {}
+        return nil
     end
-    local tool_config = ensure_nextest_config()
-    local parts = { "r=0" }
-    local report_dirs = {}
-    for _, pkg in ipairs(packages) do
-        local cmd = string.format(
-            "cd %s && cargo nextest run --tool-config-file %s:%s --no-fail-fast -p %s",
-            vim.fn.shellescape(pkg.path),
-            NEXTEST_TOOL_ID,
-            vim.fn.shellescape(tool_config or ""),
-            vim.fn.shellescape(pkg.name)
-        )
-        table.insert(parts, cmd .. " || r=1")
-        table.insert(report_dirs, pkg.path .. "/target/nextest/default")
+    local cmd = build_workspace_cmd({ package = packages[1].name })
+    for i = 2, #packages do
+        table.insert(cmd, "-p")
+        table.insert(cmd, packages[i].name)
     end
-    table.insert(parts, "exit $r")
-    return table.concat(parts, "; "), report_dirs
+    return cmd
 end
 
 --------------------------------------------------------------------------------
@@ -337,8 +327,7 @@ local function resolve_cmd(context)
             vim.notify("No packages selected", vim.log.levels.WARN)
             return nil, nil
         end
-        local cmd_str, dirs = build_multi_package_cmd(picked)
-        return cmd_str and { "sh", "-c", cmd_str } or nil, dirs
+        return build_multi_package_cmd(picked), default_report_dir
     end
 
     if t == test_types.ALL_DIR_TESTS then
@@ -348,7 +337,8 @@ local function resolve_cmd(context)
             return nil, nil
         end
         local cmd = build_workspace_cmd({ package = pkg.name })
-        return cmd, pkg.path .. "/target/nextest/default"
+        -- nextest writes junit.xml in the target dir of the workspace, also for a member crate.
+        return cmd, default_report_dir
     end
 
     if t == test_types.FILE_TESTS then
@@ -357,7 +347,7 @@ local function resolve_cmd(context)
             vim.notify("rust-analyzer runnables unavailable; falling back to package run", vim.log.levels.WARN)
             local pkg = current_package()
             if pkg then
-                return build_workspace_cmd({ package = pkg.name }), pkg.path .. "/target/nextest/default"
+                return build_workspace_cmd({ package = pkg.name }), default_report_dir
             end
             return nil, nil
         end
@@ -546,6 +536,7 @@ function M.dap_launch_test(context)
                 request = "launch",
                 program = binary,
                 cwd = runnable.args.workspaceRoot or vim.fn.getcwd(),
+                env = context.env,
                 stopOnEntry = false,
                 args = dap_args,
                 terminal = "integrated",

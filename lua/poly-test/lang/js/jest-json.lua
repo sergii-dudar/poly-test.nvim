@@ -124,6 +124,7 @@ function M.parse_raw(filepath)
         local abs = vim.fn.fnamemodify(tr.name, ":p")
         local by_line = by_file[abs] or {}
         by_file[abs] = by_line
+        local failed_assertions = 0
 
         for _, a in ipairs(tr.assertionResults or {}) do
             -- In a filtered (single-test) run, jest reports non-matching tests
@@ -163,6 +164,7 @@ function M.parse_raw(filepath)
             })
 
             if status == "failed" then
+                failed_assertions = failed_assertions + 1
                 local eline = (stack and find_error_line(abs, stack)) or line1
                 table.insert(g.errors, {
                     message = stack or ((a.title or g.leaf) .. ": failed"),
@@ -171,6 +173,18 @@ function M.parse_raw(filepath)
             end
 
             ::continue_assertion::
+        end
+
+        -- A test file that failed to run (a syntax error, a bad require: "Test suite failed to run") has no failed
+        -- assertion: record the jest message as a failed result on the first line of the file, so the report does
+        -- not show only the other files as passed.
+        if tr.status == "failed" and failed_assertions == 0 and (tr.message or "") ~= "" then
+            local msg = clean_ansi(tr.message)
+            local leaf = "Test suite failed to run"
+            local g = by_line[0] or { leaf = leaf, ancestors = {}, full = leaf, invocations = {}, errors = {} }
+            by_line[0] = g
+            table.insert(g.invocations, { name = leaf, status = "failed", stacktrace = msg })
+            table.insert(g.errors, { message = msg, line = find_error_line(abs, msg) or 1 })
         end
     end
 

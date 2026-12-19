@@ -105,16 +105,19 @@ result is `failed` if any invocation failed. Nested classes keep the `$`:
 | `last_qualified_positions` | `{ [file_path] = { ["<container display>#<member>"] = line } }` — Java fills it from the enclosing-class chain (`OuterTest$A#same`), so same-named methods of different `@Nested` classes get their own line; preferred over `last_positions` everywhere |
 | `last_container_files` | `{ [container_id] = abs file }` |
 | `last_filetype` | Filetype of the last processed run (adapter lookup) |
+| `last_result_filetypes` | `{ [id] = filetype }`: the language of each accumulated result. The output lookup reads a result through its own adapter; the tree view snapshot holds only the results of `last_filetype` |
 | `signed_buffers` | Buffers holding our sign extmarks (for cleanup) |
 | `output_bufnr` / `output_method` | Scratch output buffer + identity of the shown test (`file#member_key`) |
 | `ns_diag` / `ns_signs` / `ns_output` | Namespaces `poly_test_diag`, `poly_test_signs`, `poly_test_output` |
 | `silent_buffers` | Buffers a language loaded silently; a `BufWinEnter` autocmd gives them their filetype when they show in a window |
 
-### `process(report_dir, filetype)` — placement grouped by FILE
+### `process(report_dir, filetype, task_id, test_type)` — placement grouped by FILE
 
 1. Bump `process_generation`, cancel the spinner; run under `nio.run` + `nio.scheduler()`.
 2. `adapter.parse_results(dirs)` → merge into `last_results` (key by key). Empty result set
-   → WARN notification, spinner stopped, **tree view running marks cleared**, return.
+   → WARN notification, spinner stopped, **tree view running marks cleared**, return. After a run of whole
+   containers (`test_type` file, directory, module or all tests), the old results of each reported container
+   that the report no longer holds are removed first (renamed or deleted tests); a single-test run keeps them.
 3. `affected_containers` = containers present in *this* run. Each is resolved with
    `adapter.id_to_file` and recorded in `last_container_files`; the resolved paths form
    `affected_files`.
@@ -349,12 +352,14 @@ method of the same name share one line (last treesitter capture wins).
 5. `language.prepare_test_context(context)` (pickers, e.g. the module picker), then the user hook
    `languages.<id>.prepare`. A failure stops the run (its message is a WARN).
 6. `User PolyTestStart`.
-7. Debug with `language.dap_launch_test`: a direct DAP launch, no task. Otherwise `task_spec()` +
-   `overseer.new_task()` + `start()`, and the task list opens without focus for a normal run.
+7. A live DAP session is ended and dap-ui is closed (a direct DAP launch has no task to dispose).
+8. Debug with `language.dap_launch_test`: a direct DAP launch, no task; `context.env` is the result of the `env`
+   hook of the language options. Otherwise `task_spec()` + `overseer.new_task()` + `start()`, and the task list
+   opens without focus for a normal run.
 
 `task_spec(language, context, test_cmd, filetype)` is pure: name `RUN_TESTS` / `DEBUG_TESTS`, the command, `cwd`,
 `env` (the `env` hook of the language options), and the components: `poly_test.report` (report dir, filetype,
-scope), `on_exit_set_status`, and `poly_test.dap_attach` for a debug task. Without a report dir the task gets
+scope, test type), `on_exit_set_status`, and `poly_test.dap_attach` for a debug task. Without a report dir the task gets
 `on_output_quickfix` + `on_result_diagnostics`. An abort command `{ "echo", "<reason>" }` (dismissed picker,
 unresolved context, missing tool) gets **no report component**, so it neither clears the previous reports nor
 parses them.
@@ -377,7 +382,7 @@ The report side is the former `LangAdapter` (above). The run side:
 | `id`, `filetypes` | lookup (`lang.BUILTIN` lists the built-in ones without loading them) |
 | `build_run_test_cmd(context)` | `poly_test.TestCmd` = `{ cmd, report_dir?, cwd?, scope? }` |
 | `prepare_test_context(context)?` | async prompts before the task; `false, msg` stops the run |
-| `dap_launch_test(context)?` | direct DAP launch of a debug run |
+| `dap_launch_test(context)?` | direct DAP launch of a debug run; puts `context.env` in the DAP config |
 | `dap_output_attacher?` | `{ name, match(line), attach(target) }` for a debug task (Java JDWP, C# testhost) |
 | `can_test(context)?` | guard before any prompt |
 | `get_run_report_dir()?` | report dir of a run when the TestCmd has none; without it `get_test_report_dir` (the one of a loaded report) |
@@ -391,8 +396,8 @@ A language module returns its `report.lua` table with the run fields added (`lan
 
 | Hook | Action |
 |---|---|
-| `on_pre_start` | `prepare_run(report_dir, filetype)` → `adapter.clear_reports(dirs)` when the adapter has it (java/python/bash delete the files their parser would read). Fires before the process spawns, so a run that dies before writing its own reports (JVM crash, OOM) ends as "No results from parser", not as the previous run's results. Must not return `false` (vetoes the start). |
-| `on_complete(status)` | `CANCELED` → `cancel()` and return (stale XML must not be shown as fresh); otherwise `vim.schedule(process(report_dir, filetype))` |
+| `on_pre_start` | `prepare_run(report_dir, filetype)` → `adapter.clear_reports(dirs)` when the adapter has it (java/python/bash/rust/cs delete the files their parser would read). Fires before the process spawns, so a run that dies before writing its own reports (JVM crash, OOM) ends as "No results from parser", not as the previous run's results. Must not return `false` (vetoes the start). |
+| `on_complete(status)` | `CANCELED` → `cancel()` and return (stale XML must not be shown as fresh); otherwise `vim.schedule(process(report_dir, filetype, task.id, test_type))` |
 | `on_reset` / `on_dispose` | `cancel()` — never `clear()` |
 
 `run.run()` disposes the previous test task before a new run (and a user handler of `PolyTestPrepare` may

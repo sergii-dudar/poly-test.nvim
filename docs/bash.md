@@ -58,7 +58,9 @@ humanized title as the test id.
    absolute `bashunit` binary as the `program`, passes the same args, and
    registers a session-name-scoped `event_terminated` listener that reloads the
    JUnit report after the session ends (does not interfere with non-test
-   bash debug sessions).
+   bash debug sessions). The bash of the session (`pathBash`) is the option
+   `languages.bash.bash_bin` of `setup()`, else `bash` on `$PATH`, else `/bin/bash`.
+   bash-debug-adapter needs bash 4 or newer, so on macOS not the system `/bin/bash` (3.2).
 3. **Report** — the report side (`lua/poly-test/lang/bash/report.lua`) gives the results to the
    shared `poly-test.report` core. `junit-xml.lua` parses bashunit's
    single-`<testsuite>` XML, reverses humanized test names via a per-file

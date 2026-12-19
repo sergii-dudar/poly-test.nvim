@@ -134,6 +134,47 @@ describe("poly-test.lang", function()
         assert.are.equal(own_java, lang.for_filetype("java"))
     end)
 
+    it("gives the filetype of a registered language that is off back to the built-in language", function()
+        -- given
+        lang.register(support.toy({ id = "vitest", filetypes = { "typescript" } }))
+        require("poly-test.config").setup({ languages = { vitest = false } })
+
+        -- when
+        local language = lang.for_filetype("typescript")
+
+        -- then
+        assert.are.equal("js", language.id)
+    end)
+
+    it("takes the last registered language for a filetype that two languages share", function()
+        -- given
+        lang.register(support.toy({ id = "a", filetypes = { "foo" } }))
+        lang.register(support.toy({ id = "b", filetypes = { "foo" } }))
+
+        -- when
+        local first = lang.for_filetype("foo").id
+        lang.register(support.toy({ id = "a", filetypes = { "foo" } }))
+        local after_new_register = lang.for_filetype("foo").id
+
+        -- then
+        assert.are.equal("b", first)
+        assert.are.equal("a", after_new_register)
+    end)
+
+    it("gives a replaced built-in id only the filetypes of the registered language", function()
+        -- given
+        lang.register(support.toy({ id = "js", filetypes = { "javascript" } }))
+
+        -- when
+        local javascript = lang.for_filetype("javascript")
+        local typescript = lang.for_filetype("typescript")
+
+        -- then
+        assert.are.equal("js", javascript.id)
+        assert.is_nil(typescript)
+        assert.are.same({}, required)
+    end)
+
     it("refuses a language without id or filetypes", function()
         -- then
         assert.has_error(function()

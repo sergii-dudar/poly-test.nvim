@@ -272,8 +272,15 @@ function M.parse_file(filepath, report_dir)
                         module_path = classname:sub(1, #classname - #class_name - 1)
                     end
                     local abs_file = resolve_file(file_attr, module_path)
+                    -- A collection error (e.g. a bad import): pytest writes the module as the name, with no classname
+                    -- and no file. Record it as a failed result of the module file, not "no results".
+                    local collection_error = false
+                    if abs_file == "" and classname == "" and (tc.error or tc.failure) then
+                        abs_file = resolve_file("", attr.name or "")
+                        collection_error = abs_file ~= ""
+                    end
                     if abs_file ~= "" then
-                        local raw_name = attr.name or ""
+                        local raw_name = collection_error and "<collection error>" or (attr.name or "")
                         local base_name, param_id = split_param(raw_name)
                         local member
                         if class_name then

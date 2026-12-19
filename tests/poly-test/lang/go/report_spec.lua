@@ -116,4 +116,81 @@ describe("poly-test.lang.go.report", function()
         -- then
         assert.are.equal("/tmp/nvim-test-cache/poly-test/go/repo_go-service", report_dir)
     end)
+    describe("positions of the index", function()
+        local file = "/mod/pkg/calc_test.go"
+        local tick
+        local marked
+
+        --- The index table of the module (a local table, reached through the upvalues of find_test_positions).
+        local function index_cache()
+            for i = 1, 255 do
+                local name, value = debug.getupvalue(go_lang.find_test_positions, i)
+                if not name then
+                    return nil
+                end
+                if name == "index_cache" then
+                    return value
+                end
+            end
+        end
+
+        before_each(function()
+            tick, marked = 1, {}
+            vim.fn.bufadd = function()
+                return 7
+            end
+            vim.api.nvim_buf_is_loaded = function()
+                return true
+            end
+            vim.api.nvim_buf_get_changedtick = function()
+                return tick
+            end
+            vim.treesitter = {
+                get_parser = function()
+                    error("no go parser in the spec")
+                end,
+            }
+            helper.stub_module("poly-test.report", {
+                mark_silent_buffer = function(bufnr)
+                    table.insert(marked, bufnr)
+                end,
+            })
+            index_cache()["/mod"] =
+                { positions_by_file = { [file] = { positions = { TestOld = 20 }, container_line = 0, tick = 1 } } }
+        end)
+
+        after_each(function()
+            helper.clear_stub_modules({ "poly-test.report" })
+        end)
+
+        it("uses the positions of the index while the buffer is unchanged", function()
+            -- then
+            assert.are.same({ TestOld = 20 }, go_lang.find_test_positions(file))
+        end)
+
+        it("parses the file again after a change of the buffer", function()
+            -- given
+            tick = 2
+
+            -- when
+            local positions = go_lang.find_test_positions(file)
+
+            -- then
+            assert.are.same({}, positions)
+            assert.are.equal(2, index_cache()["/mod"].positions_by_file[file].tick)
+        end)
+
+        it("gives a silently loaded buffer to the report core for its filetype", function()
+            -- given
+            vim.api.nvim_buf_is_loaded = function()
+                return false
+            end
+
+            -- when
+            go_lang.find_test_positions("/mod/pkg/other_test.go")
+
+            -- then
+            assert.are.same({ 7 }, marked)
+        end)
+    end)
 end)

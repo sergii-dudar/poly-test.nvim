@@ -33,6 +33,18 @@ function M.clear_cache()
     index_cache = {}
 end
 
+--- Remove the previous run's reports before a new run starts (also a task restart, which builds no new command and
+--- so does not reset the report dir): a compile error writes no .trx, and the old one must not be shown as fresh
+--- results. Only the files the parser would read are removed.
+---@param dirs string[]
+function M.clear_reports(dirs)
+    for _, dir in ipairs(dirs) do
+        for _, filepath in ipairs(trx_xml.list_report_files(dir)) do
+            vim.fn.delete(filepath)
+        end
+    end
+end
+
 ---@param dirs string[]
 ---@return table<string, poly_test.TestResult>
 function M.parse_results(dirs)

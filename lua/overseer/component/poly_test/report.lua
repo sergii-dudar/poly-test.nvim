@@ -24,6 +24,11 @@ return {
             optional = true,
             desc = "What the run covers (test_report.RunScope); nil = the whole report",
         },
+        test_type = {
+            type = "opaque",
+            optional = true,
+            desc = "Test type of the run (poly-test.test-type): after a run of whole containers, stale results go",
+        },
     },
     constructor = function(params)
         log.debug(
@@ -53,7 +58,7 @@ return {
                     return
                 end
                 vim.schedule(function()
-                    test_report.process(params.report_dir, params.filetype, task.id)
+                    test_report.process(params.report_dir, params.filetype, task.id, params.test_type)
                 end)
             end,
 

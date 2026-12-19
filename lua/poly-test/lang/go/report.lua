@@ -189,6 +189,8 @@ local function parse_test_fns(file_path, opts)
     if not vim.api.nvim_buf_is_loaded(bufnr) then
         if silent then
             pcall(vim.cmd, "noautocmd call bufload(" .. bufnr .. ")")
+            -- The index loads every *_test.go file of the module: the core gives each its filetype when it shows.
+            require("poly-test.report").mark_silent_buffer(bufnr)
         else
             vim.fn.bufload(bufnr)
         end
@@ -236,6 +238,18 @@ end
 
 --- Build (or rebuild) the workspace index.
 ---@param module_root string
+--- The change counter of the loaded buffer of a file (nil when it is not loaded): the index keeps it, to read a
+--- file again after a change (stale rows put signs on wrong lines or past the end of the buffer).
+---@param file_path string
+---@return integer|nil
+local function buffer_tick(file_path)
+    local bufnr = vim.fn.bufadd(file_path)
+    if not vim.api.nvim_buf_is_loaded(bufnr) then
+        return nil
+    end
+    return vim.api.nvim_buf_get_changedtick(bufnr)
+end
+
 local function build_index(module_root)
     local cached = index_cache[module_root]
     if cached then
@@ -279,6 +293,7 @@ local function build_index(module_root)
                     positions_by_file[abs] = {
                         positions = fn_positions,
                         container_line = container_line,
+                        tick = buffer_tick(abs),
                     }
                 end
             end
@@ -341,6 +356,15 @@ function M.find_test_positions(file_path, opts)
     for _, idx in pairs(index_cache) do
         local entry = idx.positions_by_file[file_path]
         if entry then
+            -- The buffer changed since the index read it: read the file again (the tests moved).
+            if entry.tick == nil or entry.tick ~= buffer_tick(file_path) then
+                local tests, container_line = parse_test_fns(file_path, opts)
+                local positions = {}
+                for _, t in ipairs(tests) do
+                    positions[t.fn_name] = t.line
+                end
+                entry.positions, entry.container_line, entry.tick = positions, container_line, buffer_tick(file_path)
+            end
             return entry.positions, entry.container_line
         end
     end

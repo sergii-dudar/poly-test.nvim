@@ -76,6 +76,7 @@ describe("poly-test.run", function()
                     report_dir = "/r",
                     filetype = "toy",
                     scope = { kind = "file", path = "/repo/a.toy" },
+                    test_type = test_types.FILE_TESTS,
                 },
                 "on_exit_set_status",
             }, spec.components)
@@ -367,6 +368,66 @@ describe("poly-test.run", function()
             -- then
             assert.are.equal("DEBUG_TESTS", state.tasks[1].spec.name)
             assert.are.same({ "close" }, state.overseer_calls)
+        end)
+
+        it("ends a live DAP session before a direct DAP debug run", function()
+            -- given
+            dap.session_value = {}
+            toy.dap_launch_test = function()
+                table.insert(state.dap_calls, "launch")
+            end
+
+            -- when
+            run.run({ test_type = test_types.CURRENT_TEST, is_debug = true })
+
+            -- then
+            assert.are.same({ "terminate", "dapui.close", "launch" }, state.dap_calls)
+        end)
+
+        it("gives the env hook of the language options to a direct DAP debug run", function()
+            -- given
+            local launched
+            toy.dap_launch_test = function(ctx)
+                launched = ctx
+            end
+            require("poly-test.config").setup({
+                languages = {
+                    toy = {
+                        env = function(ctx)
+                            return { DB_URL = "x", TYPE = tostring(ctx.test_type) }
+                        end,
+                    },
+                },
+            })
+
+            -- when
+            run.run({ test_type = test_types.CURRENT_TEST, is_debug = true })
+
+            -- then
+            assert.are.same({ DB_URL = "x", TYPE = tostring(test_types.CURRENT_TEST) }, launched.env)
+        end)
+
+        it("gives no env to a direct DAP debug run when the hook returns an empty table", function()
+            -- given
+            local launched
+            toy.dap_launch_test = function(ctx)
+                launched = ctx
+            end
+            require("poly-test.config").setup({
+                languages = {
+                    toy = {
+                        env = function()
+                            return {}
+                        end,
+                    },
+                },
+            })
+
+            -- when
+            run.run({ test_type = test_types.CURRENT_TEST, is_debug = true })
+
+            -- then
+            assert.is_nil(launched.env)
         end)
 
         it("ends a live DAP session before a normal run", function()

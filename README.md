@@ -34,6 +34,12 @@ responsive. Also, some neotest adapters, for example for Java, had many bugs at 
 [neotest-java](https://github.com/rcasia/neotest-java) is quite good now. I contributed many ideas for
 improvements and some fixes to it, and its author does amazing work. But in the end, it is not my way.
 
+## Origin
+
+This plugin is an extraction of working code from my personal Neovim config
+([dotfiles](https://github.com/sergii-dudar/dotfiles/tree/master/nvim/.config/nvim)). I used this code there every day
+before I moved it to its own repository.
+
 ## Requirements
 
 - Neovim 0.13 (the version I use and test with).
@@ -135,7 +141,7 @@ opts = {
             dap_attach = nil, -- function(port): your own debug attach
         },
         python = { python_bin = nil },
-        bash = { bashunit_bin = nil },
+        bash = { bashunit_bin = nil, bash_bin = nil }, -- bash_bin: bash 4+ for a debug run (default: bash on PATH)
         lua = { debugger_path = nil },
         go = false, -- turns a language off
     },

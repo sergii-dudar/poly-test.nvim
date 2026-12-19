@@ -118,7 +118,7 @@ function M.check()
         local jar = java.junit_jar
         if type(jar) ~= "string" or jar == "" then
             vim.health.warn("option languages.java.junit_jar is not set (Java tests cannot run)")
-        elseif vim.fn.filereadable(vim.fn.expand(jar)) == 0 then
+        elseif vim.fn.filereadable(vim.fs.normalize(jar)) == 0 then -- the same expansion as the runner
             vim.health.error("junit_jar not found: " .. jar .. " (run scripts/install_junit_console_launcher.sh)")
         else
             vim.health.ok("junit_jar: " .. jar)

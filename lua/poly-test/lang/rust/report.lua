@@ -11,13 +11,15 @@
 --   <binary_id>::<module_path>#<fn_name>     (nested test)
 --   <binary_id>#<fn_name>                    (test at binary root)
 --
--- File-to-container resolution rules (Cargo convention):
---   src/lib.rs                -> binary_id = <crate_name>
---   src/main.rs               -> binary_id = <crate_name>
---   src/bin/<n>.rs            -> binary_id = <crate_name>$<n>
---   src/bin/<n>/main.rs       -> binary_id = <crate_name>$<n>
---   tests/<n>.rs              -> binary_id = <crate_name>::<n>
---   tests/<n>/main.rs         -> binary_id = <crate_name>::<n>
+-- File-to-container resolution rules (Cargo convention; binary ids as cargo-nextest writes them in the
+-- `<testsuite name>`, with the package name as in Cargo.toml, `-` kept):
+--   src/lib.rs                -> binary_id = <package>
+--   src/main.rs               -> binary_id = <package>::bin/<package>
+--   src/bin/<n>.rs            -> binary_id = <package>::bin/<n>
+--   src/bin/<n>/main.rs       -> binary_id = <package>::bin/<n>
+--   tests/<n>.rs              -> binary_id = <package>::<n>
+--   tests/<n>/main.rs         -> binary_id = <package>::<n>
+--   benches/<n>.rs, examples/<n>.rs -> binary_id = <package>::bench/<n>, <package>::example/<n>
 -- Module path inside a file:
 --   walk up `mod <name> { ... }` nesting tree-sitter-style.
 
@@ -44,6 +46,17 @@ local index_cache = {}
 
 function M.clear_cache()
     index_cache = {}
+end
+
+--- Remove the previous run's reports before a new run starts: a build failure writes no junit.xml, and the old one
+--- must not be shown as fresh results. Only the files the parser would read are removed.
+---@param dirs string[]
+function M.clear_reports(dirs)
+    for _, dir in ipairs(dirs) do
+        for _, filepath in ipairs(nextest_xml.list_report_files(dir)) do
+            vim.fn.delete(filepath)
+        end
+    end
 end
 
 ---@param dirs string[]
@@ -108,25 +121,26 @@ local function cargo_metadata_packages(workspace_root)
     return meta.packages
 end
 
---- Compute the binary_id for a given source file inside a package.
----@param package_name_snake string  e.g. "my_crate"
----@param target_kind string         "lib", "bin", "test", "example", "bench"
----@param target_name string         For bin/test/example/bench: the user-facing target name
+-- Target kinds of a library: cargo-nextest names their test binary after the package alone.
+local LIB_KINDS = { lib = true, rlib = true, dylib = true, cdylib = true, staticlib = true, ["proc-macro"] = true }
+
+--- Compute the binary_id of a target as cargo-nextest names it (`RustBinaryId`, the `<testsuite name>` of the
+--- JUnit report): a library = the package name; an integration test = `<package>::<target>`; a bin, bench or
+--- example = `<package>::<kind>/<target>`. Nil for a target without tests (e.g. `custom-build`).
+---@param package_name string  the package name as in Cargo.toml, e.g. "my-crate" (`-` is kept)
+---@param target_kind string   "lib", "rlib", "cdylib", ..., "bin", "test", "example", "bench"
+---@param target_name string   the target name
 ---@return string|nil
-local function compute_binary_id(package_name_snake, target_kind, target_name)
-    if target_kind == "lib" then
-        return package_name_snake
-    end
-    if target_kind == "bin" then
-        if target_name == package_name_snake then
-            return package_name_snake -- default bin (main.rs) shares package name
-        end
-        return package_name_snake .. "$" .. target_name
+local function compute_binary_id(package_name, target_kind, target_name)
+    if LIB_KINDS[target_kind] then
+        return package_name
     end
     if target_kind == "test" then
-        return package_name_snake .. "::" .. target_name
+        return package_name .. "::" .. target_name
     end
-    -- bench / example: not directly testable via cargo nextest
+    if target_kind == "bin" or target_kind == "bench" or target_kind == "example" then
+        return package_name .. "::" .. target_kind .. "/" .. target_name
+    end
     return nil
 end
 
@@ -188,6 +202,8 @@ local function parse_test_fns(file_path, opts)
     if not vim.api.nvim_buf_is_loaded(bufnr) then
         if silent then
             pcall(vim.cmd, "noautocmd call bufload(" .. bufnr .. ")")
+            -- The index loads every .rs file of the workspace: the core gives each its filetype when it shows.
+            require("poly-test.report").mark_silent_buffer(bufnr)
         else
             vim.fn.bufload(bufnr)
         end
@@ -330,12 +346,12 @@ local function classify_file(packages, file_path)
 
     -- Pass 1: direct hit on a target's src_path.
     for _, pkg in ipairs(packages) do
-        local pkg_name_snake = (pkg.name or ""):gsub("%-", "_")
+        local pkg_name = pkg.name or ""
         for _, target in ipairs(pkg.targets or {}) do
             local src_path = target.src_path and vim.fn.fnamemodify(target.src_path, ":p")
             if src_path == file_path then
                 for _, kind in ipairs(target.kind or {}) do
-                    local bid = compute_binary_id(pkg_name_snake, kind, target.name)
+                    local bid = compute_binary_id(pkg_name, kind, target.name)
                     if bid then
                         return bid, ""
                     end
@@ -355,7 +371,7 @@ local function classify_file(packages, file_path)
     -- Bare files like src/bin/<name>.rs or tests/<name>.rs DO NOT have a
     -- submodule subtree; sibling files in the same dir are independent targets.
     for _, pkg in ipairs(packages) do
-        local pkg_name_snake = (pkg.name or ""):gsub("%-", "_")
+        local pkg_name = pkg.name or ""
         for _, target in ipairs(pkg.targets or {}) do
             local src_path = target.src_path and vim.fn.fnamemodify(target.src_path, ":p")
             if src_path then
@@ -367,19 +383,24 @@ local function classify_file(packages, file_path)
                 end
                 if is_root_file and vim.startswith(file_path, src_dir) then
                     for _, kind in ipairs(target.kind or {}) do
-                        local bid = compute_binary_id(pkg_name_snake, kind, target.name)
+                        local bid = compute_binary_id(pkg_name, kind, target.name)
                         if bid then
                             local rel = file_path:sub(#src_dir + 1):gsub("%.rs$", "")
                             rel = rel:gsub("/mod$", ""):gsub("/main$", "")
                             -- For src/lib.rs or src/main.rs, exclude sibling
                             -- integration-test / bin / example files.
-                            if kind == "lib" or (kind == "bin" and basename == "main.rs") then
-                                -- Skip if the relative path enters a sibling target's dir.
+                            if LIB_KINDS[kind] or (kind == "bin" and basename == "main.rs") then
+                                -- Skip if the relative path enters a sibling target's dir. Cargo's tests/,
+                                -- examples/ and benches/ are at the package root: below src/ they are plain
+                                -- module dirs (e.g. src/tests/helpers.rs of `mod tests;`).
+                                local pkg_dir = pkg.manifest_path
+                                    and vim.fn.fnamemodify(pkg.manifest_path, ":p:h") .. "/"
+                                local at_pkg_root = src_dir == pkg_dir
                                 if
                                     rel:match("^bin/")
-                                    or rel:match("^tests/")
-                                    or rel:match("^examples/")
-                                    or rel:match("^benches/")
+                                    or (at_pkg_root and rel:match("^tests/"))
+                                    or (at_pkg_root and rel:match("^examples/"))
+                                    or (at_pkg_root and rel:match("^benches/"))
                                 then
                                     goto continue
                                 end
@@ -402,6 +423,18 @@ end
 --- Build (or rebuild) the workspace index: container_id -> file_path
 --- plus per-file test positions cache.
 ---@param workspace_root string
+--- The change counter of the loaded buffer of a file (nil when it is not loaded): the index keeps it, to read a
+--- file again after a change (stale rows put signs on wrong lines or past the end of the buffer).
+---@param file_path string
+---@return integer|nil
+local function buffer_tick(file_path)
+    local bufnr = vim.fn.bufadd(file_path)
+    if not vim.api.nvim_buf_is_loaded(bufnr) then
+        return nil
+    end
+    return vim.api.nvim_buf_get_changedtick(bufnr)
+end
+
 local function build_index(workspace_root)
     local cached = index_cache[workspace_root]
     if cached then
@@ -467,6 +500,7 @@ local function build_index(workspace_root)
                 positions_by_file[file_path] = {
                     positions = fn_positions,
                     container_line = container_line,
+                    tick = buffer_tick(file_path),
                 }
             end
         end
@@ -603,6 +637,15 @@ function M.find_test_positions(file_path, opts)
     for _, idx in pairs(index_cache) do
         local entry = idx.positions_by_file[file_path]
         if entry then
+            -- The buffer changed since the index read it: read the file again (the tests moved).
+            if entry.tick == nil or entry.tick ~= buffer_tick(file_path) then
+                local tests, container_line = parse_test_fns(file_path, opts)
+                local positions = {}
+                for _, t in ipairs(tests) do
+                    positions[t.fn_name] = t.line
+                end
+                entry.positions, entry.container_line, entry.tick = positions, container_line, buffer_tick(file_path)
+            end
             return entry.positions, entry.container_line
         end
     end

@@ -37,6 +37,9 @@ M.ORDER = { "java", "rust", "go", "python", "bash", "lua", "js", "cs" }
 local loaded = {}
 ---@type table<string, poly_test.Language>
 local registered = {}
+-- Ids of the registered languages in the order of registration (the filetype lookup takes the last one first).
+---@type string[]
+local registered_order = {}
 
 --- The Trouble mode of a language (`lua/trouble/sources/poly_test.lua` declares one for each built-in language).
 ---@param id string
@@ -45,17 +48,21 @@ function M.trouble_mode(id)
     return "poly_test_" .. id
 end
 
---- The id of the language of a filetype: a registered language first, then the built-in ones.
+--- The id of the language of a filetype: a registered language first (the last registered wins), then the built-in
+--- ones. A language that is off (`languages.<id> = false`) is skipped, so the next one can take the filetype. A
+--- built-in id that a registered language replaced has only the filetypes of the registered language.
 ---@param ft string
 ---@return string|nil
 local function id_for_filetype(ft)
-    for id, language in pairs(registered) do
-        if vim.tbl_contains(language.filetypes or {}, ft) then
+    local config = require("poly-test.config")
+    for i = #registered_order, 1, -1 do
+        local id = registered_order[i]
+        if config.lang(id) ~= false and vim.tbl_contains(registered[id].filetypes or {}, ft) then
             return id
         end
     end
     for _, id in ipairs(M.ORDER) do
-        if vim.tbl_contains(M.BUILTIN[id].filetypes, ft) then
+        if not registered[id] and config.lang(id) ~= false and vim.tbl_contains(M.BUILTIN[id].filetypes, ft) then
             return id
         end
     end
@@ -101,13 +108,22 @@ function M.for_filetype(ft)
     return id and M.get(id) or nil
 end
 
---- Add a language of the user, or replace a built-in one with the same id.
+--- Add a language of the user, or replace a built-in one with the same id (it then has only its own filetypes).
+--- When two registered languages share a filetype, the last registered wins.
 ---@param language poly_test.Language
 function M.register(language)
     assert(type(language) == "table" and type(language.id) == "string", "poly-test: a language needs an `id`")
     assert(type(language.filetypes) == "table", "poly-test: a language needs `filetypes`")
     registered[language.id] = language
     loaded[language.id] = nil
+    -- A language registered again moves to the end of the order.
+    for i, id in ipairs(registered_order) do
+        if id == language.id then
+            table.remove(registered_order, i)
+            break
+        end
+    end
+    table.insert(registered_order, language.id)
 end
 
 --- The languages loaded so far, by id.

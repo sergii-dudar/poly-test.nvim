@@ -80,6 +80,7 @@ end
 function M.find_python_bin()
     local configured = (require("poly-test.config").lang("python") or {}).python_bin
     if configured and configured ~= "" then
+        configured = vim.fs.normalize(configured) -- `~` and `$HOME` (executable() expands neither)
         if vim.fn.executable(configured) == 1 then
             return configured
         end
@@ -437,6 +438,7 @@ function M.dap_launch_test(context)
         args = args,
         console = "integratedTerminal",
         cwd = M.project_root(),
+        env = context.env,
         justMyCode = false,
         pythonPath = py,
     })

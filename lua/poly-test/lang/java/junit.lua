@@ -43,14 +43,12 @@ local function java_opts()
     return require("poly-test.config").lang("java") or {}
 end
 
---- A path of an option with `~` replaced by the home folder (no wildcard expansion).
+--- A path of an option with `~` and environment variables such as `$HOME` expanded (`vim.fs.normalize`: no
+--- wildcard expansion, so an `agents` glob stays a glob). `:checkhealth` expands `junit_jar` in the same way.
 ---@param path string
 ---@return string
-local function expand_home(path)
-    if path:sub(1, 1) == "~" then
-        return (vim.env.HOME or "") .. path:sub(2)
-    end
-    return path
+local function expand_path(path)
+    return vim.fs.normalize(path)
 end
 
 --- Path of junit-platform-console-standalone.jar (option `junit_jar`); nil when the option is not set.
@@ -60,7 +58,7 @@ local function junit_jar()
     if type(jar) ~= "string" or jar == "" then
         return nil
     end
-    return expand_home(jar)
+    return expand_path(jar)
 end
 
 --- The java binary: option `java_cmd` (a string, or a function that returns one), else `$JAVA_HOME/bin/java`,
@@ -72,7 +70,7 @@ local function java_cmd()
         cmd = cmd()
     end
     if type(cmd) == "string" and cmd ~= "" then
-        return expand_home(cmd)
+        return expand_path(cmd)
     end
     local java_home = vim.env.JAVA_HOME
     if java_home and java_home ~= "" then
@@ -91,7 +89,7 @@ local function agent_args()
     local args = {}
     for _, entry in ipairs(java_opts().agents or {}) do
         -- glob returns sorted, last entry is latest version
-        local matches = vim.fn.glob(expand_home(entry), false, true)
+        local matches = vim.fn.glob(expand_path(entry), false, true)
         local jar = matches[#matches]
         if jar and vim.fn.filereadable(jar) == 1 then
             table.insert(args, "-javaagent:" .. jar)

@@ -6,6 +6,7 @@
 
 require("poly-test.types")
 local lang = require("poly-test.lang")
+local test_types = require("poly-test.test-type")
 local spinner = require("reef.ui.spinner")
 local nio = require("nio")
 local log = require("reef.log").new({
@@ -45,6 +46,15 @@ vim.api.nvim_create_autocmd("BufWinEnter", {
         end
     end,
 })
+
+--- Adds a buffer that a language module loaded with `:noautocmd call bufload` to `silent_buffers`, so it gets
+--- its filetype the first time it shows in a window. A buffer that is not loaded or has a filetype is skipped.
+---@param bufnr integer
+function M.mark_silent_buffer(bufnr)
+    if vim.api.nvim_buf_is_loaded(bufnr) and vim.bo[bufnr].filetype == "" then
+        silent_buffers[bufnr] = true
+    end
+end
 
 -- Track adapters loaded this session (for cache invalidation in M.clear)
 local loaded_adapters = {}
@@ -136,6 +146,9 @@ local last_positions = {} -- { [file_path] = { [member_name] = 0-indexed line } 
 local last_qualified_positions = {}
 local last_container_files = {} -- { [container_id] = file_path }
 local last_filetype = nil -- filetype used to process results
+-- { [container_id#member] = filetype } the language of each accumulated result: ids of different languages have
+-- different shapes, so each result is read through the adapter of its own language.
+local last_result_filetypes = {}
 local output_bufnr = nil -- scratch buffer for test output
 local output_method = nil -- key currently shown in output buffer (file#member)
 
@@ -454,10 +467,21 @@ local function finish_run(task_id)
     return true
 end
 
+-- Test types that run every test of each container in their report (a file, a directory, a module, all tests): after
+-- such a run, an old result of a reported container that the report no longer holds is a renamed or deleted test.
+local WHOLE_CONTAINER_RUNS = {
+    [test_types.FILE_TESTS] = true,
+    [test_types.ALL_DIR_TESTS] = true,
+    [test_types.ALL_TESTS] = true,
+    [test_types.ALL_MODULES_TESTS] = true,
+    [test_types.SELECTED_MODULES_TESTS] = true,
+}
+
 ---@param report_dir string|string[]
 ---@param filetype string
 ---@param task_id? integer Overseer task whose run produced the report (ends the tracked run)
-function M.process(report_dir, filetype, task_id)
+---@param test_type? integer test type of the run (`poly-test.test-type`); nil for a report loaded without a run
+function M.process(report_dir, filetype, task_id, test_type)
     if task_id ~= nil then
         finish_run(task_id)
     end
@@ -515,8 +539,29 @@ function M.process(report_dir, filetype, task_id)
             for id in pairs(results) do
                 last_run_ids[id] = true
             end
+            -- After a run of whole containers, the old results of each reported container that the report no longer
+            -- holds go (else a renamed test keeps its failure on the class line for the whole session). A single-test
+            -- run (or a report loaded without a run) keeps the results of the other tests.
+            if test_type ~= nil and WHOLE_CONTAINER_RUNS[test_type] then
+                local reported = {}
+                for id in pairs(results) do
+                    local container_id = split_id(id)
+                    if container_id then
+                        reported[container_id] = true
+                    end
+                end
+                for id in pairs(last_results) do
+                    local container_id = split_id(id)
+                    if container_id and reported[container_id] and not results[id] then
+                        log.info("stale result removed: " .. id)
+                        last_results[id] = nil
+                        last_result_filetypes[id] = nil
+                    end
+                end
+            end
             for id, r in pairs(results) do
                 last_results[id] = r
+                last_result_filetypes[id] = filetype
             end
             last_filetype = filetype
 
@@ -622,6 +667,11 @@ function M.process(report_dir, filetype, task_id)
                 sign_marks[bufnr] = marks
 
                 local line_count = vim.api.nvim_buf_line_count(bufnr)
+                -- A position past the end of the buffer is stale (the file got shorter since the language
+                -- read it): no sign there (an extmark out of range would stop the whole report).
+                if container_line ~= nil and container_line >= line_count then
+                    container_line = nil
+                end
                 -- The file-level sign reflects every result of the file, positioned or not
                 -- (a failing test inherited from a base class has no line here but still fails
                 -- this class).
@@ -632,6 +682,10 @@ function M.process(report_dir, filetype, task_id)
                     for member_name, result in pairs(members) do
                         local line =
                             member_line(adapter, qualified_positions, test_positions, container_id, member_name)
+                        if line ~= nil and line >= line_count then
+                            log.warn("stale position past the end of " .. file_path .. ": " .. member_name)
+                            line = nil
+                        end
                         if line == nil then
                             log.warn("no treesitter position for member: " .. container_id .. "#" .. member_name)
                             -- Not declared in this file (inherited from a base class): keep the
@@ -821,6 +875,7 @@ function M.clear()
     last_qualified_positions = {}
     last_container_files = {}
     last_filetype = nil
+    last_result_filetypes = {}
     for _, adapter in pairs(loaded_adapters) do
         if adapter.clear_cache then
             adapter.clear_cache()
@@ -917,9 +972,11 @@ end
 --- another class's output is worse than showing none.
 ---@return poly_test.TestResult|nil
 local function find_result_for_member(file_path, member_name, container_display)
-    local adapter = last_filetype and lang.for_filetype(last_filetype)
     for _, container_id in ipairs(find_container_ids_for_file(file_path)) do
         local id = container_id .. "#" .. member_name
+        -- The adapter of the result's own language (the last run can be another language).
+        local filetype = last_result_filetypes[id] or last_filetype
+        local adapter = filetype and lang.for_filetype(filetype)
         local matches_container = container_display == nil
             or (adapter ~= nil and adapter.id_to_display(id).container == container_display)
         if matches_container and last_results[id] then
@@ -1048,8 +1105,16 @@ end
 --- Return a snapshot of the last processed results for the tree view.
 ---@return poly_test.Snapshot
 function M.get_report_snapshot()
+    -- The tree view shows the last report: the results of the language of the last run (the view reads them all
+    -- through the adapter of that language).
+    local results = {}
+    for id, r in pairs(last_results) do
+        if (last_result_filetypes[id] or last_filetype) == last_filetype then
+            results[id] = r
+        end
+    end
     return {
-        results = last_results,
+        results = results,
         positions = last_positions,
         qualified_positions = last_qualified_positions,
         container_files = last_container_files,

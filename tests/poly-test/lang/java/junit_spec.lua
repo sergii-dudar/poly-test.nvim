@@ -411,15 +411,44 @@ describe("poly-test.lang.java.junit", function()
         local result = junit.build_run_test_cmd({ test_type = test_types.ALL_TESTS })
 
         -- then
-        assert.are.same(
-            {
-                "/j",
-                "-Xmx1g",
-                "-javaagent:/tools/jmockit/jmockit.jar",
-                "-jar",
-                "/tools/junit-platform-console-standalone.jar",
+        assert.are.same({
+            "/j",
+            "-Xmx1g",
+            "-javaagent:/tools/jmockit/jmockit.jar",
+            "-jar",
+            "/tools/junit-platform-console-standalone.jar",
+        }, { table.unpack(result.cmd, 1, 5) })
+    end)
+
+    it("expands ~ and environment variables in the path options", function()
+        -- given
+        vim.fs.normalize = function(path)
+            return (path:gsub("^~", "/home/me"):gsub("%$HOME", "/home/me"))
+        end
+        vim.fn.glob = function(pattern)
+            return { pattern }
+        end
+        vim.fn.filereadable = function(path)
+            return path:sub(1, 9) == "/home/me/" and 1 or 0
+        end
+        require("poly-test.config").setup({
+            languages = {
+                java = {
+                    junit_jar = "$HOME/tools/junit.jar",
+                    java_cmd = "~/sdk/java",
+                    jvm_args = {},
+                    agents = { "$HOME/agents/agent.jar" },
+                },
             },
-            { table.unpack(result.cmd, 1, 5) }
+        })
+
+        -- when
+        local result = junit.build_run_test_cmd({ test_type = test_types.ALL_TESTS })
+
+        -- then
+        assert.are.same(
+            { "/home/me/sdk/java", "-javaagent:/home/me/agents/agent.jar", "-jar", "/home/me/tools/junit.jar" },
+            { table.unpack(result.cmd, 1, 4) }
         )
     end)
 

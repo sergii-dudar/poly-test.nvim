@@ -562,10 +562,17 @@ end
 -- The `local-lua` adapter itself (register once, Mason extension folder) is reef.nvim `reef.dap.lua`, shared with
 -- the <leader>rd file debug of lua-runner.lua.
 local reef_dap_lua = require("reef.dap.lua")
--- Option `languages.lua.debugger_path` of `setup()`, else the Mason folder (read when the module loads).
-local LUA_LOCAL_EXT = (require("poly-test.config").lang("lua") or {}).debugger_path
-    or reef_dap_lua.default_extension_path()
-local LUA_LOCAL_DEBUGGER_DIR = LUA_LOCAL_EXT .. "/debugger"
+--- The extension folder of local-lua-debugger-vscode: option `languages.lua.debugger_path` of `setup()` (`~` and
+--- environment variables expanded), else the Mason folder. Read at each debug run, so a later `setup()` applies.
+---@return string
+local function lua_local_ext()
+    local path = (require("poly-test.config").lang("lua") or {}).debugger_path
+    if type(path) == "string" and path ~= "" then
+        return vim.fs.normalize(path)
+    end
+    return reef_dap_lua.default_extension_path()
+end
+local LUA_LOCAL_DEBUGGER_DIR = lua_local_ext() .. "/debugger"
 
 --- Check whether a busted launcher is safe for local-lua-debugger-vscode.
 ---@param path string
@@ -637,7 +644,7 @@ function M.dap_launch_test(context)
     if not busted_available() then
         return
     end
-    local ok_adapter, err = reef_dap_lua.ensure_adapter(LUA_LOCAL_EXT)
+    local ok_adapter, err = reef_dap_lua.ensure_adapter(lua_local_ext())
     if not ok_adapter then
         vim.notify("Lua test debug: " .. err, vim.log.levels.ERROR)
         return
@@ -734,6 +741,7 @@ function M.dap_launch_test(context)
         type = "local-lua",
         request = "launch",
         cwd = root,
+        env = context.env,
         program = { command = dap_busted_bin },
         args = quoted_argv,
     })

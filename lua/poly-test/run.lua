@@ -117,6 +117,8 @@ function M.task_spec(language, context, test_cmd, filetype)
             report_dir = report_dir,
             filetype = filetype,
             scope = run_scope(test_cmd, context),
+            -- The core removes stale results only after a run of whole containers (not after a single test).
+            test_type = context.test_type,
         })
     else
         table.insert(components, 1, { "on_output_quickfix", set_diagnostics = true })
@@ -205,25 +207,29 @@ function M.run(context)
     end
     fire("PolyTestStart", data)
 
+    -- A debug-test session launched directly via dap.run (no overseer task) is not ended
+    -- by the dispose above, so a debug -> regular toggle/rerun would leave it dangling, and
+    -- a debug run of another test would start a second session next to it.
+    local ok_dap, dap = pcall(require, "dap")
+    if ok_dap and dap.session() then
+        pcall(dap.terminate)
+        pcall(function()
+            require("dapui").close({})
+        end)
+    end
+
     if context.is_debug then
         require("overseer").close()
         -- A language can provide a direct DAP launch for tests, bypassing the overseer task
         -- lifecycle. Useful when there is no equivalent of JVM's JDWP "wait for debugger" mode
         -- (e.g. Rust test binaries).
         if language.dap_launch_test then
+            -- No overseer task gets the `env` hook here (task_spec): the language puts it in its DAP config.
+            local env = opts.env and opts.env(context)
+            context.env = type(env) == "table" and not vim.tbl_isempty(env) and env or nil
             language.dap_launch_test(context)
             last_run = { language_id = language.id, filetype = filetype, is_debug = true, task = nil }
             return
-        end
-    else
-        -- A debug-test session launched directly via dap.run (no overseer task) is not ended
-        -- by the dispose above, so a debug -> regular toggle/rerun would leave it dangling.
-        local ok_dap, dap = pcall(require, "dap")
-        if ok_dap and dap.session() then
-            pcall(dap.terminate)
-            pcall(function()
-                require("dapui").close({})
-            end)
         end
     end
 

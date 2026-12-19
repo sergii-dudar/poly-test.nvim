@@ -75,6 +75,7 @@ end
 function M.find_bashunit_bin()
     local configured = (require("poly-test.config").lang("bash") or {}).bashunit_bin
     if configured and configured ~= "" then
+        configured = vim.fs.normalize(configured) -- `~` and `$HOME` (executable() expands neither)
         if vim.fn.executable(configured) == 1 then
             return configured
         end
@@ -328,7 +329,18 @@ end
 --------------------------------------------------------------------------------
 -- DAP debug
 
-local bash_path = vim.fn.has("mac") == 1 and "/opt/homebrew/bin/bash" or "/bin/bash"
+--- The bash of a debug run (`pathBash` of bash-debug-adapter, which needs bash 4+, so not the macOS /bin/bash 3.2):
+--- option `languages.bash.bash_bin` of `setup()` (`~` and `$HOME` expanded), else `bash` on PATH, else /bin/bash.
+--- Read at each debug run.
+---@return string
+local function bash_path()
+    local configured = (require("poly-test.config").lang("bash") or {}).bash_bin
+    if type(configured) == "string" and configured ~= "" then
+        return vim.fs.normalize(configured)
+    end
+    local on_path = vim.fn.exepath("bash")
+    return on_path ~= "" and on_path or "/bin/bash"
+end
 
 --- Launch bashdb on the bashunit binary, passing the same args we'd give a normal run.
 --- Notes:
@@ -422,7 +434,7 @@ function M.dap_launch_test(context)
         program = bin,
         cwd = M.project_root(),
         pathCat = "cat",
-        pathBash = bash_path,
+        pathBash = bash_path(),
         pathMkfifo = "mkfifo",
         pathPkill = "pkill",
         args = args,
@@ -430,7 +442,7 @@ function M.dap_launch_test(context)
         -- final shell cmd; nil renders as the literal string "undefined".
         -- The VSCode extension wrapper defaults it to "" — we must too.
         argsString = "",
-        env = {},
+        env = context.env or {},
         terminalKind = "integrated",
     })
 end

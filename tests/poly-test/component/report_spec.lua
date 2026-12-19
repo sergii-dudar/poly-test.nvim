@@ -62,6 +62,18 @@ describe("overseer.component.poly_test.report", function()
         assert.are.same({ { "process", "/r", "toy", 7 } }, calls)
     end)
 
+    it("gives the test type of the run to the processing of its report", function()
+        -- given
+        hooks = component.constructor({ report_dir = "/r", filetype = "toy", test_type = 1 })
+
+        -- when
+        hooks.on_complete(hooks, task, "SUCCESS")
+
+        -- then
+        assert.is_true(component.params.test_type.optional)
+        assert.are.same({ { "process", "/r", "toy", 7, 1 } }, calls)
+    end)
+
     it("cancels instead of processing a stopped run", function()
         -- when
         hooks.on_complete(hooks, task, "CANCELED")

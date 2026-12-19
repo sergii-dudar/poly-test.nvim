@@ -116,7 +116,7 @@ describe("poly-test.lang.rust.cargo", function()
         assert.are.same({ "echo", "cargo-nextest not installed; aborting." }, result.cmd)
     end)
 
-    it("passes preselected packages into a multi-package command", function()
+    it("runs the preselected packages in one nextest command with the report dir of the workspace", function()
         -- given
         local context = {
             test_type = test_types.SELECTED_MODULES_TESTS,
@@ -130,13 +130,35 @@ describe("poly-test.lang.rust.cargo", function()
         local result = cargo_test.build_run_test_cmd(context)
 
         -- then
-        assert.are.same(
-            { "/repo/rust/crate-a/target/nextest/default", "/repo/rust/crate-b/target/nextest/default" },
-            result.report_dir
-        )
-        assert.are.equal("sh", result.cmd[1])
-        assert.are.equal("-c", result.cmd[2])
-        assert.matches("crate%-a", result.cmd[3])
-        assert.matches("crate%-b", result.cmd[3])
+        assert.are.same({
+            "cargo",
+            "nextest",
+            "run",
+            "--tool-config-file",
+            "copilot-cli:/tmp/nvim-test-cache/poly-test/nextest.toml",
+            "--no-fail-fast",
+            "-p",
+            "crate-a",
+            "-p",
+            "crate-b",
+        }, result.cmd)
+        assert.are.equal("/repo/rust/target/nextest/default", result.report_dir)
+    end)
+
+    it("reads the report of a member crate in the target dir of the workspace", function()
+        -- given: the current file is in the member crate crates/my-crate
+        vim.fn.expand = function()
+            return "/repo/rust/crates/my-crate/src/lib.rs"
+        end
+        vim.fs.find = function()
+            return { "/repo/rust/crates/my-crate/Cargo.toml" }
+        end
+
+        -- when
+        local result = cargo_test.build_run_test_cmd({ test_type = test_types.ALL_DIR_TESTS })
+
+        -- then
+        assert.are.same({ "-p", "my-crate" }, { result.cmd[#result.cmd - 1], result.cmd[#result.cmd] })
+        assert.are.equal("/repo/rust/target/nextest/default", result.report_dir)
     end)
 end)

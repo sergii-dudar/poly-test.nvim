@@ -149,8 +149,51 @@ return function(options)
         return nil, true
     end
 
+    -- Blocks whose error is not a test result of its own: "hook" (the hook name replaces the last description) or
+    -- "describe" (the error is added below the describe chain).
+    local BLOCKS = {
+        describe = "describe",
+        context = "describe",
+        insulate = "describe",
+        expose = "describe",
+        before_each = "hook",
+        after_each = "hook",
+        setup = "hook",
+        teardown = "hook",
+        lazy_setup = "hook",
+        lazy_teardown = "hook",
+        strict_setup = "hook",
+        strict_teardown = "hook",
+    }
+
     -- File-level errors (compile errors, missing requires) are still useful.
     handler.error = function(element, parent, msg, trace)
+        -- An error outside a test case (a hook such as before_each/lazy_setup, or a describe body): the tests
+        -- of the block do not run and busted reports no test for them, so record the error itself as a failed
+        -- entry, named after the describe chain and the block: "outer::<before_each error>". `it` errors come
+        -- through errorTest above.
+        local block = BLOCKS[element.descriptor]
+        local descs, file
+        if block then
+            descs, file = chain_for(element)
+        end
+        if block and file then
+            local marker = "<" .. element.descriptor .. " error>"
+            if block == "describe" then
+                table.insert(descs, marker)
+            else
+                descs[#descs] = marker
+            end
+            write_entry({
+                file = file,
+                descriptions = descs,
+                status = "error",
+                duration = 0,
+                message = msg or "",
+                trace = (trace and (trace.traceback or trace.source)) or "",
+            })
+            return nil, true
+        end
         if element.descriptor == "file" then
             local file = element.name
             if file and file:sub(1, 1) == "@" then

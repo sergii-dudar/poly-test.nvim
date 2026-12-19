@@ -600,6 +600,7 @@ function M.dap_launch_test(context)
         program = pkg_dir,
         args = dap_args,
         cwd = pkg_dir,
+        env = context.env,
     })
 end
 

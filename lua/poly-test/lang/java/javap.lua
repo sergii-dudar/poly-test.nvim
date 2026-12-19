@@ -56,7 +56,80 @@ local exec_javap_cached = function(class_name, class_path)
     return filtered_result
 end
 
-local resolve_test_method_params = function(class_name, method_name, classpath)
+--- Split a parameter list at its top-level commas (a comma inside generics, as in `Map<K, V>`, stays).
+---@param params string e.g. "int, java.util.Map<java.lang.String, java.lang.Integer>"
+---@return string[]
+local function split_params(params)
+    local out, depth, start = {}, 0, 1
+    for i = 1, #params do
+        local ch = params:sub(i, i)
+        if ch == "<" then
+            depth = depth + 1
+        elseif ch == ">" then
+            depth = depth - 1
+        elseif ch == "," and depth == 0 then
+            out[#out + 1] = vim.trim(params:sub(start, i - 1))
+            start = i + 1
+        end
+    end
+    local last = vim.trim(params:sub(start))
+    if last ~= "" then
+        out[#out + 1] = last
+    end
+    return out
+end
+
+--- A type as the JUnit method selector needs it: generics removed, varargs as an array.
+--- `java.util.List<java.lang.String>` -> `java.util.List`, `java.lang.String...` -> `java.lang.String[]`.
+---@param t string
+---@return string
+local function erased_type(t)
+    return (vim.trim(t):gsub("%b<>", ""):gsub("%.%.%.$", "[]"))
+end
+
+--- The simple name of a type, to compare a source type with a javap type: no generics, no package, no outer class.
+--- `java.util.List<java.lang.String>` and `List<String>` -> `List`; `Outer$Inner` and `Outer.Inner` -> `Inner`.
+---@param t string
+---@return string
+local function simple_type(t)
+    local erased = erased_type(t):gsub("%s+", "")
+    local base, dims = erased:match("^(.-)(%[.*)$")
+    base = base or erased
+    return (base:match("([%w_]+)$") or base) .. (dims or "")
+end
+
+--- The parameter list of the javap method line of `method_name` (exact name) whose parameter types match the source
+--- types (same count, same simple names, so the right overload), as the selector needs it: "(int, java.util.List)".
+---@param class_details string[] javap lines of the class (the methods with parameters)
+---@param method_name string
+---@param source_types string[] the parameter types as written in the source
+---@return string|nil
+local function match_overload(class_details, method_name, source_types)
+    for _, line in ipairs(class_details) do
+        local name, params = line:match("([%w_$]+)%((.*)%)")
+        if name == method_name then
+            local javap_types = split_params(params)
+            local same = #javap_types == #source_types
+            for i = 1, same and #javap_types or 0 do
+                if simple_type(javap_types[i]) ~= simple_type(source_types[i]) then
+                    same = false
+                    break
+                end
+            end
+            if same then
+                return "(" .. table.concat(vim.tbl_map(erased_type, javap_types), ", ") .. ")"
+            end
+        end
+    end
+    return nil
+end
+
+--- The selector parameter list of a test method from the compiled class. No match in the cached javap output (a new,
+--- renamed or changed method after a compile) runs javap once more.
+---@param source_params string the parameter types as written in the source, e.g. "int, List<String>"
+---@return string|nil
+local resolve_test_method_params = function(class_name, method_name, source_params, classpath)
+    local source_types = split_params(source_params)
     local atempts = 0
     while atempts < 2 do
         local class_details = exec_javap_cached(class_name, classpath)
@@ -64,14 +137,9 @@ local resolve_test_method_params = function(class_name, method_name, classpath)
             return nil
         end
 
-        local method_line = vim.iter(class_details)
-            :filter(function(l)
-                return l:find(method_name, 1, true)
-            end)
-            :next()
-
-        if method_line then
-            return method_line:match("(%([^)]*%))")
+        local params = match_overload(class_details, method_name, source_types)
+        if params then
+            return params
         end
 
         -- possible only after caching and new or rename method, clean and rerun
@@ -89,7 +157,8 @@ function M.resolve_parametrized_method_signature(method_qualified_name, class_pa
         return method_qualified_name
     end
 
-    local resolved_method_parameters = resolve_test_method_params(class_name, method_name, class_path)
+    local resolved_method_parameters =
+        resolve_test_method_params(class_name, method_name, method_parameters:sub(2, -2), class_path)
     if resolved_method_parameters then
         local final_qualifier = class_name .. "#" .. method_name .. resolved_method_parameters
         -- print(final_qualifier)

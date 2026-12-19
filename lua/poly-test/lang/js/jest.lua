@@ -551,6 +551,7 @@ function M.dap_launch_test(context)
         program = jest_js,
         args = args,
         cwd = root,
+        env = context.env,
         console = "integratedTerminal",
         internalConsoleOptions = "neverOpen",
         sourceMaps = true,
